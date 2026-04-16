@@ -7,7 +7,7 @@ Working examples showing the full AgentTooDoux API lifecycle. All examples use i
 ```python
 from agenttoodoux import (
     create_service, ExecutionMetadata, ArtifactEntry,
-    Settings, TaskStatus, HeartbeatReaper,
+    Settings, TaskStatus, HeartbeatReaper, GateService,
 )
 
 # Default settings (SQLite file + local storage)
@@ -19,42 +19,67 @@ settings = Settings(
     storage_root="/tmp/atd_demo/",
 )
 service = create_service(settings)
+
+# Gate service (shares the same DB)
+gate_service = GateService(db=service.db)
 ```
 
 ## Create a Todo List with Tasks
 
-Tasks are grouped by `list_id`. Any string works as a list identifier.
+Tasks are grouped by `list_id`. Any string works as a list identifier. Tasks support priority, type, and labels for categorization.
 
 ```python
 meta = ExecutionMetadata(agent_id="planner-agent")
 
-# Create a project list with several tasks
-t1 = service.create_task(meta, list_id="sprint-42", title="Gather requirements")
-t2 = service.create_task(meta, list_id="sprint-42", title="Design API schema")
-t3 = service.create_task(meta, list_id="sprint-42", title="Write unit tests")
-t4 = service.create_task(
-    meta, list_id="sprint-42", title="Implement endpoint",
-    input_data={"endpoint": "/api/users", "method": "POST"},
+# Create tasks with priority, type, and labels
+t1 = service.create_task(
+    meta, list_id="sprint-42", title="Gather requirements",
+    task_type="task", priority=1, labels=["planning"],
+)
+t2 = service.create_task(
+    meta, list_id="sprint-42", title="Fix auth bug",
+    task_type="bug", priority=0, labels=["security", "urgent"],
+)
+t3 = service.create_task(
+    meta, list_id="sprint-42", title="Design API schema",
+    task_type="feature", priority=2,
 )
 
-print(f"Created {t1.task_id}: {t1.title} [{t1.status.value}]")
-# Created a1b2c3d4-...: Gather requirements [pending]
+print(f"Created {t1.task_id}: {t1.title} [P{t1.priority}]")
 ```
 
 ## List and Filter Tasks
 
 ```python
-# All tasks in a list
+# All tasks in a list (ordered by priority, then created_at)
 all_tasks = service.list_tasks("sprint-42")
-print(f"Total tasks: {len(all_tasks)}")
 
 # Filter by status
 pending = service.list_tasks("sprint-42", status=TaskStatus.PENDING)
-print(f"Pending: {len(pending)}")
+
+# Filter by task type
+bugs = service.list_tasks("sprint-42", task_type="bug")
+
+# Filter by label
+security = service.list_tasks("sprint-42", label="security")
 
 # Get a single task by ID
 task = service.get_task(t1.task_id)
-print(f"{task.title} - status: {task.status.value}")
+```
+
+## Ready Tasks
+
+List tasks that are immediately claimable (pending + all dependencies met), ordered by priority.
+
+```python
+ready = service.list_ready_tasks("sprint-42")
+for t in ready:
+    print(f"P{t.priority}: {t.title} [{t.task_type}]")
+
+# Output (sorted by priority):
+# P0: Fix auth bug [bug]
+# P1: Gather requirements [task]
+# P2: Design API schema [feature]
 ```
 
 ## Claim and Work on a Task
@@ -280,6 +305,97 @@ except TaskServiceError as e:
     print(f"Service error: {e}")
 ```
 
+## Discovered From (Provenance)
+
+Track where new work was discovered during task execution.
+
+```python
+meta = ExecutionMetadata(agent_id="agent-a")
+
+feature = service.create_task(meta, list_id="proj", title="Implement auth")
+service.claim_task(meta, task_id=feature.task_id)
+
+# While working on auth, we discover a security bug
+bug = service.create_task(
+    meta, list_id="proj", title="Fix XSS in login form",
+    task_type="bug", priority=0, labels=["security"],
+    discovered_from=feature.task_id,
+)
+print(f"Bug {bug.task_id} discovered from {bug.discovered_from}")
+```
+
+## Gates (Async Coordination)
+
+Gates block tasks until external conditions are met: human approval, timer expiry, or external events.
+
+```python
+from agenttoodoux import GateService
+
+gate_service = GateService(db=service.db)
+meta = ExecutionMetadata(agent_id="orchestrator")
+
+# Create a task and add a human approval gate
+task = service.create_task(meta, list_id="deploy", title="Deploy to prod")
+gate = gate_service.add_human_gate(
+    task.task_id, approvers=["qa-lead", "tech-lead"], require_all=False,
+)
+print(f"Task status: {service.get_task(task.task_id).status.value}")  # gated
+
+# QA lead approves (any one approver suffices since require_all=False)
+approved = gate_service.approve_gate("qa-lead", gate.gate_id)
+print(f"Gate: {approved.status.value}")  # approved
+print(f"Task: {service.get_task(task.task_id).status.value}")  # pending
+
+# Timer gate: add a cooldown period
+cooldown_task = service.create_task(meta, list_id="deploy", title="Cooldown")
+gate_service.add_timer_gate(cooldown_task.task_id, duration_seconds=7200)  # 2h
+
+# External gate: wait for CI to pass
+ci_task = service.create_task(meta, list_id="deploy", title="Wait for CI")
+ci_gate = gate_service.add_external_gate(
+    ci_task.task_id,
+    external_type="github_ci", external_ref="run/123",
+    expected_status="success",
+)
+
+# External system pushes result
+gate_service.resolve_external_gate(ci_gate.gate_id, "success")
+
+# Emergency skip
+gate_service.skip_gate(gate.gate_id, "Emergency hotfix deploy")
+
+# Poll timer gates (run periodically or in a loop)
+unblocked = gate_service.check_gates()
+print(f"Unblocked tasks: {unblocked}")
+```
+
+## MCP Tool Definitions
+
+AgentTooDoux provides structured tool definitions for MCP hosts or function-calling frameworks.
+
+```python
+from agenttoodoux import TOOL_DEFINITIONS, SYSTEM_PROMPT, ToolDef
+
+# TOOL_DEFINITIONS is a list of 12 ToolDef objects
+for tool in TOOL_DEFINITIONS:
+    print(f"{tool.name}: {tool.description[:60]}...")
+    print(f"  Service: {tool.service}.{tool.method}")
+    print(f"  Schema: {tool.input_schema.__name__}")
+
+# SYSTEM_PROMPT is the planning prompt for agent system messages
+print(SYSTEM_PROMPT)
+
+# Example: an MCP host wrapping tool definitions
+for tool_def in TOOL_DEFINITIONS:
+    # Register with your MCP framework:
+    # mcp.register_tool(
+    #     name=tool_def.name,
+    #     description=tool_def.description,
+    #     input_schema=tool_def.input_schema.model_json_schema(),
+    # )
+    pass
+```
+
 ## Load a Todolist from YAML
 
 The loader module supports a human-friendly YAML format where dependencies
@@ -293,22 +409,32 @@ settings = Settings(database_url="sqlite:///:memory:", storage_root="/tmp/atd_lo
 service = create_service(settings)
 meta = ExecutionMetadata(agent_id="planner")
 
-# Load from a YAML string (supports parent and dependencies by title)
+# Load from a YAML string (supports all fields + gates)
 yaml_content = """
 list_id: "my-project"
 tasks:
   - title: "Research"
+    type: "task"
+    priority: 1
+    labels: ["planning"]
     input_data: {topic: "concurrency"}
   - title: "Implement"
+    type: "feature"
+    priority: 2
     parent: "Research"
     dependencies:
       - "Research"
-  - title: "Test"
-    parent: "Implement"
+  - title: "QA Approval"
+    type: "task"
+    priority: 1
     dependencies:
       - "Implement"
+    gate:
+      type: human
+      approvers: ["qa-lead"]
 """
-title_to_id = load_todolist_yaml(service, meta, yaml_content)
+# Pass gate_service to create gates from YAML
+title_to_id = load_todolist_yaml(service, meta, yaml_content, gate_service=gate_service)
 print(title_to_id)
 # {"Research": "a1b2...", "Implement": "c3d4...", "Test": "e5f6..."}
 

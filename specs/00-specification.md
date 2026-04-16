@@ -29,13 +29,17 @@ Implemented via SQLAlchemy 2.0 ORM to ensure dialect compatibility:
 | `task_id` | String (UUID) | No (PK) | Unique identifier, auto-generated. |
 | `list_id` | String (UUID) | No | Grouping identifier for task sets. |
 | `parent_id` | String (UUID) | Yes | Supports recursive subtasking. |
-| `status` | Enum | No | `pending`, `claimed`, `completed`, `failed`, `blocked`. Default: `pending`. |
+| `status` | Enum | No | `pending`, `claimed`, `completed`, `failed`, `blocked`, `gated`. Default: `pending`. |
 | `title` | Text | No | Brief description of the work. |
+| `task_type` | String (50) | Yes | Category: `bug`, `feature`, `task`, `epic`, `chore` (free string). |
+| `priority` | Integer | Yes | 0=critical, 1=high, 2=medium, 3=low, 4=backlog. `None`=unprioritized. |
+| `labels` | JSON (list) | Yes | Tags for cross-cutting filtering. Default: `[]`. |
 | `input_data` | JSON | Yes | Parameters required for agent execution. |
 | `rel_path` | String | No | Relative folder path (e.g., `{list_id}/{task_id}/`). |
 | `claimed_by` | String | Yes | Agent ID of the current owner. Set on claim, cleared on reap. |
 | `heartbeat` | DateTime (UTC) | Yes | Timestamp of the last agent activity. |
 | `dependencies` | JSON (list of strings) | Yes | Task IDs that must be `completed` first. Default: `[]`. |
+| `discovered_from` | String (UUID) | Yes | Task ID where this work was discovered (provenance). |
 | `failure_reason` | Text | Yes | Description of why the task failed. Set by `fail_task`. |
 | `created_at` | DateTime (UTC) | No | When the task was created. Auto-set. |
 | `updated_at` | DateTime (UTC) | No | Last modification time. Auto-updated on every change. |
@@ -70,28 +74,52 @@ class ExecutionMetadata(BaseModel):
 
 ### 4.2 Primary Tool Methods
 
-* **`create_task`**: Initializes a task record and its corresponding directory structure. Tasks with dependencies start in `blocked` status. If `parent_id` is provided, validates the parent task exists.
-* **`claim_task`**: Atomically finds and locks an actionable task (dependencies met) for the requesting agent. Supports claim by specific ID or next-in-list.
+* **`create_task`**: Initializes a task record and its corresponding directory structure. Tasks with dependencies start in `blocked` status. If `parent_id` or `discovered_from` is provided, validates the referenced task exists. Accepts `priority`, `task_type`, and `labels` for categorization.
+* **`claim_task`**: Atomically finds and locks an actionable task (dependencies met) for the requesting agent. Supports claim by specific ID or next-in-list. When claiming from a list, highest priority (lowest number) is selected first.
 * **`heartbeat`**: Updates the heartbeat timestamp for a claimed task. Validates agent ownership.
 * **`complete_task`**: Validates output existence, computes checksums, writes the manifest, updates status to `completed`, and unblocks dependent tasks.
 * **`fail_task`**: Marks a claimed task as `failed` with a recorded reason.
 * **`get_task`**: Retrieves a single task by ID.
 * **`get_task_artifacts`**: Returns resolved paths for a completed task's output files.
-* **`list_tasks`**: Lists tasks in a given list, optionally filtered by status.
+* **`list_tasks`**: Lists tasks in a given list, optionally filtered by status, task_type, or label.
 * **`list_subtasks`**: Lists direct children of a parent task, optionally filtered by status.
+* **`list_ready_tasks`**: Lists pending tasks with all dependencies met, ordered by priority.
 
 ### 4.3 Serialization
 
 Two formats are supported for different use cases:
 
 **Todolist format** (human-friendly, for planning) -- via the `loader` module:
-* **`load_todolist_yaml`** / **`load_todolist_file`**: Load YAML files where dependencies reference tasks by title. Tasks must be listed in topological order. The loader creates tasks via `TaskService`, resolving title-based dependencies to real UUIDs.
+* **`load_todolist_yaml`** / **`load_todolist_file`**: Load YAML files where dependencies, parent, and discovered_from reference tasks by title. Supports `type`, `priority`, `labels`, and `gate` definitions. Accepts an optional `gate_service` for creating gates.
 
 **Export format** (machine, for backup/migration) -- via the `serialization` module:
 * **`Task.to_dict()`** / **`Task.from_dict()`**: Convert individual tasks to/from plain dictionaries with ISO 8601 datetime strings and string enum values.
 * **`export_tasks_json`** / **`import_tasks_json`**: Serialize/deserialize task lists as JSON strings.
 * **`export_tasks_yaml`** / **`import_tasks_yaml`**: Serialize/deserialize task lists as YAML strings.
 * **`export_tasks_to_file`** / **`import_tasks_from_file`**: File-based import/export with auto-format detection from `.json`/`.yaml`/`.yml` extensions.
+
+### 4.4 Gates (Async Coordination)
+
+Gates are async coordination primitives managed by `GateService`. They block tasks until conditions are met by setting the task status to `gated`.
+
+**Gate types:**
+* **Human**: Requires approval from named agents. Supports `require_all` (all approvers must approve) or any-one approval.
+* **Timer**: Expires after a configurable duration. Resolved by `check_gates()` polling.
+* **External**: Resolved by external systems pushing status via `resolve_external_gate()`.
+
+**Gate methods:**
+* **`add_human_gate`** / **`add_timer_gate`** / **`add_external_gate`**: Create gates on tasks.
+* **`approve_gate`**: Approve a human gate (validates approver is authorized).
+* **`resolve_external_gate`**: Push external status to resolve an external gate.
+* **`skip_gate`**: Emergency override -- skip a gate regardless of conditions.
+* **`check_gates`**: Polling sweep -- resolves expired timer gates. Returns unblocked task IDs.
+* **`get_gate`** / **`list_gates`**: Query gate state.
+
+**Resolution model**: A task with multiple gates stays `gated` until ALL gates are `approved` or `skipped`. Once all gates resolve, the task returns to `pending`.
+
+### 4.5 MCP Tool Interface
+
+The `tools` module provides 12 structured tool definitions (`TOOL_DEFINITIONS`) with Pydantic input schemas (`tool_schemas`) and a `SYSTEM_PROMPT` for agent system message injection. These are designed for external MCP hosts to wrap -- no server is implemented.
 
 ---
 

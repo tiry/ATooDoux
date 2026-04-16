@@ -13,19 +13,20 @@ The central data model. Stored in the `tasks` SQL table.
 | `parent_id` | `str` (UUID, 36 chars) | `None` | Yes | Parent task ID for subtasking |
 | `status` | `TaskStatus` enum | `pending` | No | Current lifecycle state |
 | `title` | `str` (Text) | - | No | Brief description of the work |
+| `task_type` | `str` (50 chars) | `None` | Yes | Category: `"bug"`, `"feature"`, `"task"`, `"epic"`, `"chore"` (free string) |
+| `priority` | `int` | `None` | Yes | 0=critical, 1=high, 2=medium, 3=low, 4=backlog. `None`=unprioritized (sorts last) |
+| `labels` | `list[str]` (JSON) | `[]` | Yes | Tags for cross-cutting filtering |
 | `input_data` | `dict` (JSON) | `None` | Yes | Parameters for agent execution |
 | `rel_path` | `str` (255 chars) | - | No | Relative folder path: `{list_id}/{task_id}/` |
 | `claimed_by` | `str` (255 chars) | `None` | Yes | Agent ID that owns this task |
 | `heartbeat` | `datetime` (UTC) | `None` | Yes | Last activity timestamp from the owning agent |
 | `dependencies` | `list[str]` (JSON) | `[]` | Yes | Task IDs that must complete before this task |
+| `discovered_from` | `str` (UUID, 36 chars) | `None` | Yes | Task ID where this work was discovered (provenance) |
 | `failure_reason` | `str` (Text) | `None` | Yes | Description of why the task failed |
 | `created_at` | `datetime` (UTC) | Now | No | When the task was created |
 | `updated_at` | `datetime` (UTC) | Now | No | Last modification time (auto-updated) |
 
-**Indexes**:
-- Primary key on `task_id`
-- Index on `list_id`
-- Composite index on `(list_id, status)` for efficient claim and list queries
+**Indexes**: Primary key on `task_id`, index on `list_id`, composite index on `(list_id, status)`.
 
 Source: `src/agenttoodoux/models.py`
 
@@ -35,21 +36,11 @@ Tasks support multi-level nesting via `parent_id`. A task with a `parent_id` is 
 
 **Semantics**:
 - **Validation**: `create_task()` verifies the parent task exists. Raises `TaskNotFoundError` if not.
-- **Depth**: No limit -- tasks can be nested arbitrarily deep (parent -> child -> grandchild -> ...).
-- **Independence**: `parent_id` and `dependencies` are orthogonal. A task can have both a parent (hierarchy) and dependencies (execution order).
-- **Querying**: `list_subtasks(parent_id)` returns direct children only (not grandchildren). Supports optional status filter.
-- **No cascade**: Completing or failing a parent does not affect children. Children must be managed independently.
-- **Loader support**: The todolist YAML format supports a `parent` key referencing another task by title.
-
-**Example hierarchy**:
-```
-Epic (parent_id=None)
-  +-- Feature A (parent_id=Epic)
-  |     +-- Task A1 (parent_id=Feature A)
-  |     +-- Task A2 (parent_id=Feature A, depends on A1)
-  +-- Feature B (parent_id=Epic)
-        +-- Task B1 (parent_id=Feature B)
-```
+- **Depth**: No limit -- tasks can be nested arbitrarily deep.
+- **Independence**: `parent_id` and `dependencies` are orthogonal.
+- **Querying**: `list_subtasks(parent_id)` returns direct children only. Supports optional status filter.
+- **No cascade**: Completing or failing a parent does not affect children.
+- **Loader support**: The todolist YAML format supports a `parent` key referencing by title.
 
 Source: `src/agenttoodoux/service.py`, `src/agenttoodoux/queries.py`
 
@@ -64,6 +55,7 @@ Enum (`StrEnum`) representing the lifecycle states of a task.
 | `completed` | Work finished, manifest written, status immutable |
 | `failed` | Work failed with a recorded reason |
 | `blocked` | Waiting for dependencies to complete |
+| `gated` | Waiting for gate conditions (human approval, timer, external event) |
 
 ### State Transitions
 
@@ -76,10 +68,17 @@ Enum (`StrEnum`) representing the lifecycle states of a task.
   (created) -----> +-----------+      +------------+
                    |  pending  +----->|  claimed   |
                    +-----+-----+      +------+-----+
-                         ^                   |
-                         | (reaper TTL)      +-----> completed
-                         +-------------------+
-                                             +-----> failed
+                     ^   ^                   |
+                     |   | (reaper TTL)      +-----> completed
+                     |   +-------------------+
+                     |                       +-----> failed
+                     |
+               +-----+-----+
+               |   gated    |
+               +-----+-----+
+                     ^
+                     | (add_gate)
+                     |  resolves when all gates approved/skipped
 ```
 
 - `pending -> claimed`: Via `claim_task()` (atomic SQL update)
@@ -87,8 +86,49 @@ Enum (`StrEnum`) representing the lifecycle states of a task.
 - `claimed -> failed`: Via `fail_task()` (records reason)
 - `claimed -> pending`: Via `HeartbeatReaper` (heartbeat TTL exceeded)
 - `blocked -> pending`: Automatic when all dependency tasks reach `completed`
+- `* -> gated`: Via `GateService.add_*_gate()` (sets task to GATED)
+- `gated -> pending`: Automatic when all gates on the task are approved or skipped
 
 Source: `src/agenttoodoux/models.py`
+
+## Gate
+
+Async coordination primitive. Stored in the `gates` SQL table.
+
+| Field | Type | Default | Nullable | Description |
+|---|---|---|---|---|
+| `gate_id` | `str` (UUID, 36 chars) | Auto-generated | No (PK) | Unique gate identifier |
+| `task_id` | `str` (UUID, 36 chars) | - | No | Task this gate blocks |
+| `gate_type` | `GateType` enum | - | No | `human`, `timer`, or `external` |
+| `status` | `GateStatus` enum | `pending` | No | `pending`, `approved`, or `skipped` |
+| `approvers` | `list[str]` (JSON) | `None` | Yes | Agent IDs who can approve (human gate) |
+| `require_all` | `bool` | `False` | No | Require all approvers (human gate) |
+| `approved_by` | `list[str]` (JSON) | `[]` | Yes | Who actually approved (human gate) |
+| `expires_at` | `datetime` (UTC) | `None` | Yes | When the timer opens (timer gate) |
+| `external_type` | `str` (100 chars) | `None` | Yes | External system type (external gate) |
+| `external_ref` | `str` (255 chars) | `None` | Yes | External reference ID (external gate) |
+| `external_status` | `str` (50 chars) | `None` | Yes | Expected status to match (external gate) |
+| `reason` | `str` (Text) | `None` | Yes | Reason for skip/override |
+| `created_at` | `datetime` (UTC) | Now | No | When the gate was created |
+| `resolved_at` | `datetime` (UTC) | `None` | Yes | When the gate was resolved |
+
+Source: `src/agenttoodoux/models.py`
+
+## GateType
+
+| Value | Description |
+|---|---|
+| `human` | Requires approval from named agents |
+| `timer` | Expires after a duration |
+| `external` | Resolved by external systems (push-based) |
+
+## GateStatus
+
+| Value | Description |
+|---|---|
+| `pending` | Waiting for condition to be met |
+| `approved` | Condition met, task can proceed |
+| `skipped` | Emergency override, task can proceed |
 
 ## ExecutionMetadata
 
@@ -109,7 +149,7 @@ Pydantic model describing a single output file produced by a task.
 |---|---|---|
 | `name` | `str` | Human-readable name (e.g., `"output.json"`) |
 | `type` | `str` | Category: `"data"`, `"log"`, `"report"`, etc. |
-| `path` | `str` | Relative path within the task directory (e.g., `"output/output.json"`) |
+| `path` | `str` | Relative path within the task directory |
 
 Source: `src/agenttoodoux/manifest.py`
 
@@ -123,22 +163,6 @@ Pydantic model representing the `manifest.json` file written to storage when a t
 | `agent_id` | `str` | ID of the agent that completed the task |
 | `artifacts` | `list[ArtifactEntry]` | All output files |
 | `checksums` | `dict[str, str]` | Mapping of artifact name to SHA-256 hex digest |
-
-### Example manifest.json
-
-```json
-{
-  "task_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-  "agent_id": "data-processor",
-  "artifacts": [
-    {"name": "output.json", "type": "data", "path": "output/output.json"},
-    {"name": "log.txt", "type": "log", "path": "output/log.txt"}
-  ],
-  "checksums": {
-    "output.json": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-  }
-}
-```
 
 **Storage location**: `{STORAGE_ROOT}/{list_id}/{task_id}/manifest.json`
 
@@ -163,34 +187,14 @@ All domain exceptions inherit from `TaskServiceError` for unified error handling
 
 ```
 TaskServiceError          Base exception for all service operations
-  +-- TaskNotFoundError   Task ID does not exist in the database
-  +-- InvalidStateError   Operation not valid for the task's current status
-  +-- OwnershipError      Agent does not own the task it is trying to modify
+  +-- TaskNotFoundError   Task/gate ID does not exist in the database
+  +-- InvalidStateError   Operation not valid for the current status
+  +-- OwnershipError      Agent does not own the task or is not an authorized approver
 ```
 
 Additionally, `PathTraversalError(ValueError)` is raised by `LocalStorageProvider` when a relative path resolves outside the storage root.
 
 Source: `src/agenttoodoux/errors.py`, `src/agenttoodoux/storage/local.py`
-
-## Storage Layout
-
-On-disk directory structure under `STORAGE_ROOT`:
-
-```
-storage/
-  {list_id}/
-    {task_id}/
-      manifest.json          Written on task completion
-      output/                Agent-created subdirectories
-        result.json          Artifact files (agent writes these)
-        log.txt
-    {task_id}/
-      ...
-  {list_id}/
-    ...
-```
-
-All paths in the API are relative to `STORAGE_ROOT`. The `StorageProvider` resolves them to absolute paths (local) or URLs (S3, future).
 
 ## Task Serialization Format
 
@@ -198,34 +202,41 @@ The system supports two distinct YAML/JSON formats for different use cases.
 
 ### Todolist format (planning)
 
-Human-authored format for defining task lists with title-based dependencies.
-Loaded via `load_todolist_yaml()` / `load_todolist_file()` from the `loader` module.
+Human-authored format for defining task lists. Loaded via `load_todolist_yaml()` / `load_todolist_file()`.
 
 ```yaml
 list_id: "backend-api"
 tasks:
   - title: "Design database schema"
-    input_data:
-      scope: "users, sessions"
+    type: "task"
+    priority: 1
+    labels: ["backend", "database"]
+    input_data: {scope: "users, sessions"}
   - title: "Implement login"
+    type: "feature"
+    priority: 1
+    parent: "Design database schema"
     dependencies:
       - "Design database schema"
+    discovered_from: "Design database schema"
+  - title: "QA approval"
+    gate:
+      type: human
+      approvers: ["qa-lead"]
 ```
 
 **Key characteristics**:
-- Dependencies reference other tasks **by title** (not UUID)
-- Tasks must be listed in **topological order** (dependencies before dependents)
-- Titles must be **unique** within a todolist
-- No `task_id`, `rel_path`, `status`, or timestamps -- these are generated on import
-- The loader calls `service.create_task()` for each entry, resolving title-based
-  dependencies to real UUIDs as it goes
+- Dependencies, `parent`, and `discovered_from` reference tasks **by title** (not UUID)
+- Tasks must be listed in **topological order**
+- Supports `type`, `priority`, `labels`, and `gate` definitions
+- The loader calls `service.create_task()` for each entry, resolving titles to UUIDs
+- Gate definitions require passing a `gate_service` to the loader
 
 Source: `src/agenttoodoux/loader.py`
 
 ### Export format (backup / migration)
 
 Machine-generated format produced by `export_tasks_json()` / `export_tasks_yaml()`.
-A faithful dump of the database state using `Task.to_dict()`.
 
 ```json
 {
@@ -234,11 +245,15 @@ A faithful dump of the database state using `Task.to_dict()`.
   "parent_id": null,
   "status": "completed",
   "title": "Design database schema",
+  "task_type": "task",
+  "priority": 1,
+  "labels": ["backend", "database"],
   "input_data": {"scope": "users, sessions"},
   "rel_path": "backend-api/a1b2c3d4-.../",
   "claimed_by": "db-agent",
   "heartbeat": "2025-01-15T10:05:00+00:00",
   "dependencies": [],
+  "discovered_from": null,
   "failure_reason": null,
   "created_at": "2025-01-15T10:00:00+00:00",
   "updated_at": "2025-01-15T10:05:00+00:00"
@@ -246,17 +261,24 @@ A faithful dump of the database state using `Task.to_dict()`.
 ```
 
 **Type conversions**:
-- `status` -> string value (`"pending"`, `"claimed"`, etc.)
+- `status` -> string value (`"pending"`, `"claimed"`, `"gated"`, etc.)
 - `heartbeat`, `created_at`, `updated_at` -> ISO 8601 strings (or `null`)
 - Dependencies reference tasks **by UUID**
-- All other fields passed through as-is
-
-`Task.from_dict()` reverses these conversions, parsing ISO 8601 strings back to `datetime` objects and status strings back to `TaskStatus` enums.
 
 ### File I/O
 
-`export_tasks_to_file()` / `import_tasks_from_file()` auto-detect the format from the file extension:
+`export_tasks_to_file()` / `import_tasks_from_file()` auto-detect format from extension:
 - `.json` -> JSON array of task dicts
 - `.yaml` / `.yml` -> YAML list of task dicts
 
 Source: `src/agenttoodoux/serialization.py`, `src/agenttoodoux/models.py`
+
+## MCP Tool Interface
+
+The `tools.py` module provides 12 structured tool definitions for MCP hosts or function-calling frameworks. Each tool has a Pydantic input schema (in `tool_schemas.py`), a rich description, and a mapping to the corresponding service method.
+
+`SYSTEM_PROMPT` provides the planning prompt to inject into an agent's system message.
+
+Tools: `create_task`, `claim_task`, `complete_task`, `fail_task`, `heartbeat`, `list_tasks`, `list_ready_tasks`, `get_task`, `list_subtasks`, `add_gate`, `approve_gate`, `skip_gate`.
+
+Source: `src/agenttoodoux/tools.py`, `src/agenttoodoux/tool_schemas.py`

@@ -24,18 +24,22 @@ Initial implementation of the AgentTooDoux task management module, covering:
 ### Source (`src/agenttoodoux/`)
 - `config.py` - Settings from env vars (pydantic-settings, `ATD_` prefix)
 - `metadata.py` - ExecutionMetadata model
-- `models.py` - Task ORM model, TaskStatus enum, to_dict/from_dict serialization
+- `models.py` - Task + Gate ORM models, TaskStatus/GateType/GateStatus enums, to_dict/from_dict
 - `db.py` - DBManager (engine, sessions, table management)
 - `storage/base.py` - StorageProvider ABC
 - `storage/__init__.py` - StorageProvider re-export
 - `storage/local.py` - LocalStorageProvider (with path traversal guard)
 - `manifest.py` - Manifest models, read/write, checksums
 - `errors.py` - Domain exceptions (TaskServiceError, OwnershipError, etc.)
-- `queries.py` - Read-only query methods (get_task, list_tasks, get_task_artifacts)
-- `claiming.py` - Atomic task claiming logic (claim by ID, claim next in list)
-- `service.py` - TaskService (create, heartbeat, complete, fail)
+- `helpers.py` - Shared validation (validate_ownership, unblock_dependents)
+- `queries.py` - Read-only queries (get_task, list_tasks, list_ready_tasks, list_subtasks)
+- `claiming.py` - Priority-aware atomic task claiming (by ID, next in list)
+- `service.py` - TaskService (create with priority/type/labels/discovered_from, heartbeat, complete, fail)
+- `gates.py` - GateService (human/timer/external gates, approval, skip, polling)
 - `serialization.py` - JSON/YAML task export/import (machine format)
-- `loader.py` - YAML todolist loader (human-friendly, title-based deps)
+- `loader.py` - YAML todolist loader (deps, parent, discovered_from, gates, all fields)
+- `tool_schemas.py` - Pydantic input schemas for 12 MCP tool definitions
+- `tools.py` - TOOL_DEFINITIONS registry + SYSTEM_PROMPT for agent integration
 - `reaper.py` - HeartbeatReaper
 - `__init__.py` - Public API, create_service factory
 
@@ -44,6 +48,7 @@ Initial implementation of the AgentTooDoux task management module, covering:
 - `data/todolist_backend.yaml` - Static test data: backend API project (5 tasks)
 - `data/todolist_frontend.yaml` - Static test data: frontend UI project (5 tasks)
 - `data/todolist_nested.yaml` - Static test data: 3-level nested hierarchy (8 tasks)
+- `data/todolist_gated.yaml` - Static test data: gated deploy pipeline (6 tasks)
 - `test_models.py` - Model defaults, enums, JSON serialization, to_dict/from_dict
 - `test_db.py` - Engine creation, sessions, WAL mode
 - `test_storage.py` - Local storage CRUD + path traversal security
@@ -52,6 +57,8 @@ Initial implementation of the AgentTooDoux task management module, covering:
 - `test_concurrency.py` - Multi-thread concurrency tests (file-based SQLite + ThreadPoolExecutor)
 - `test_serialization.py` - JSON/YAML round-trip serialization tests
 - `test_agent_workflow.py` - Full agent delegation + traceability integration test
+- `test_gates.py` - Gate service tests (human/timer/external, multi-gate, skip)
+- `test_tools.py` - MCP tool definition validation tests
 - `test_reaper.py` - Stale task reaping + edge cases
 
 ## Post-Implementation Review Fixes
