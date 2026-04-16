@@ -1,0 +1,43 @@
+# Frontend UI project todolist
+# Dependencies reference other tasks by title (resolved at load time)
+list_id: "frontend-ui"
+tasks:
+  - title: "Create wireframes"
+    input_data:
+      pages:
+        - "login"
+        - "dashboard"
+        - "profile"
+      tool: "figma"
+
+  - title: "Build login page"
+    input_data:
+      framework: "react"
+      route: "/login"
+    dependencies:
+      - "Create wireframes"
+
+  - title: "Build dashboard page"
+    input_data:
+      framework: "react"
+      route: "/dashboard"
+    dependencies:
+      - "Create wireframes"
+
+  - title: "Build profile page"
+    input_data:
+      framework: "react"
+      route: "/profile"
+    dependencies:
+      - "Create wireframes"
+
+  - title: "End-to-end testing"
+    input_data:
+      tool: "playwright"
+      browsers:
+        - "chromium"
+        - "firefox"
+    dependencies:
+      - "Build login page"
+      - "Build dashboard page"
+      - "Build profile page"

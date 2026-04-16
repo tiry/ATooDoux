@@ -1,0 +1,369 @@
+"""Tests for the TaskService core business logic."""
+
+import time
+
+import pytest
+
+from agenttoodoux.db import DBManager
+from agenttoodoux.errors import (
+    InvalidStateError,
+    OwnershipError,
+    TaskNotFoundError,
+    TaskServiceError,
+)
+from agenttoodoux.manifest import ArtifactEntry, read_manifest
+from agenttoodoux.metadata import ExecutionMetadata
+from agenttoodoux.models import TaskStatus
+from agenttoodoux.service import TaskService
+from agenttoodoux.storage.local import LocalStorageProvider
+
+
+@pytest.fixture
+def service(tmp_path) -> TaskService:
+    """Provide a TaskService backed by in-memory DB and temp storage."""
+    db = DBManager("sqlite:///:memory:")
+    db.create_tables()
+    storage = LocalStorageProvider(str(tmp_path / "store"))
+    return TaskService(db=db, storage=storage)
+
+
+@pytest.fixture
+def meta() -> ExecutionMetadata:
+    """Provide default execution metadata."""
+    return ExecutionMetadata(agent_id="agent-a", workspace_context="test")
+
+
+@pytest.fixture
+def meta_b() -> ExecutionMetadata:
+    """Provide a second agent's execution metadata."""
+    return ExecutionMetadata(agent_id="agent-b", workspace_context="test")
+
+
+class TestCreateTask:
+    """Tests for task creation."""
+
+    def test_create_basic_task(self, service, meta) -> None:
+        """A task is created with correct defaults."""
+        task = service.create_task(meta, list_id="list-1", title="Do stuff")
+
+        assert task.task_id is not None
+        assert task.list_id == "list-1"
+        assert task.title == "Do stuff"
+        assert task.status == TaskStatus.PENDING
+        assert task.dependencies == []
+        assert task.rel_path == f"list-1/{task.task_id}/"
+
+    def test_create_task_with_input_data(self, service, meta) -> None:
+        """Input data is stored on the task."""
+        task = service.create_task(
+            meta,
+            list_id="list-1",
+            title="Process",
+            input_data={"url": "https://example.com"},
+        )
+        assert task.input_data == {"url": "https://example.com"}
+
+    def test_create_task_creates_directory(self, service, meta) -> None:
+        """The task directory is created in storage."""
+        task = service.create_task(meta, list_id="list-1", title="Dir test")
+        assert service.storage.file_exists(task.rel_path) is False  # it's a dir
+        service.storage.write_file(f"{task.rel_path}test.txt", b"ok")
+        assert service.storage.file_exists(f"{task.rel_path}test.txt")
+
+    def test_create_task_with_dependencies_is_blocked(self, service, meta) -> None:
+        """A task with unmet dependencies starts in BLOCKED status."""
+        task = service.create_task(
+            meta,
+            list_id="list-1",
+            title="Blocked task",
+            dependencies=["dep-1", "dep-2"],
+        )
+        assert task.status == TaskStatus.BLOCKED
+        assert task.dependencies == ["dep-1", "dep-2"]
+
+    def test_create_subtask(self, service, meta) -> None:
+        """A task can reference a parent task."""
+        parent = service.create_task(meta, list_id="list-1", title="Parent")
+        child = service.create_task(
+            meta,
+            list_id="list-1",
+            title="Child",
+            parent_id=parent.task_id,
+        )
+        assert child.parent_id == parent.task_id
+
+
+class TestClaimTask:
+    """Tests for task claiming."""
+
+    def test_claim_specific_task(self, service, meta) -> None:
+        """A pending task can be claimed by ID."""
+        task = service.create_task(meta, list_id="list-1", title="Claim me")
+        claimed = service.claim_task(meta, task_id=task.task_id)
+
+        assert claimed is not None
+        assert claimed.status == TaskStatus.CLAIMED
+        assert claimed.claimed_by == "agent-a"
+        assert claimed.heartbeat is not None
+
+    def test_claim_nonexistent_task_raises(self, service, meta) -> None:
+        """Claiming a nonexistent task raises TaskNotFoundError."""
+        with pytest.raises(TaskNotFoundError):
+            service.claim_task(meta, task_id="nonexistent")
+
+    def test_double_claim_raises(self, service, meta, meta_b) -> None:
+        """A claimed task cannot be claimed again."""
+        task = service.create_task(meta, list_id="list-1", title="Claim once")
+        service.claim_task(meta, task_id=task.task_id)
+
+        with pytest.raises(InvalidStateError):
+            service.claim_task(meta_b, task_id=task.task_id)
+
+    def test_claim_next_in_list(self, service, meta) -> None:
+        """Claiming from a list returns the first actionable task."""
+        t1 = service.create_task(meta, list_id="list-1", title="First")
+        service.create_task(meta, list_id="list-1", title="Second")
+
+        claimed = service.claim_task(meta, list_id="list-1")
+        assert claimed is not None
+        assert claimed.task_id == t1.task_id
+
+    def test_claim_skips_blocked_tasks(self, service, meta) -> None:
+        """Blocked tasks are not claimable from a list."""
+        service.create_task(
+            meta,
+            list_id="list-1",
+            title="Blocked",
+            dependencies=["nonexistent-dep"],
+        )
+        t2 = service.create_task(meta, list_id="list-1", title="Available")
+
+        claimed = service.claim_task(meta, list_id="list-1")
+        assert claimed is not None
+        assert claimed.task_id == t2.task_id
+
+    def test_claim_returns_none_when_empty(self, service, meta) -> None:
+        """Claiming from an empty list returns None."""
+        result = service.claim_task(meta, list_id="empty-list")
+        assert result is None
+
+    def test_claim_requires_list_or_task_id(self, service, meta) -> None:
+        """Calling claim without list_id or task_id raises error."""
+        with pytest.raises(TaskServiceError):
+            service.claim_task(meta)
+
+
+class TestCompleteTask:
+    """Tests for task completion."""
+
+    def test_complete_task_with_artifacts(self, service, meta) -> None:
+        """A claimed task can be completed with artifact verification."""
+        task = service.create_task(meta, list_id="list-1", title="Complete me")
+        service.claim_task(meta, task_id=task.task_id)
+
+        service.storage.write_file(f"{task.rel_path}output/result.json", b'{"done": true}')
+        artifacts = [ArtifactEntry(name="result.json", type="data", path="output/result.json")]
+        completed = service.complete_task(meta, task.task_id, artifacts)
+
+        assert completed.status == TaskStatus.COMPLETED
+
+        manifest = read_manifest(service.storage, task.rel_path)
+        assert manifest.task_id == task.task_id
+        assert manifest.agent_id == "agent-a"
+        assert len(manifest.artifacts) == 1
+        assert "result.json" in manifest.checksums
+
+    def test_complete_task_missing_artifact_raises(self, service, meta) -> None:
+        """Completing a task with missing artifacts raises FileNotFoundError."""
+        task = service.create_task(meta, list_id="list-1", title="Missing art")
+        service.claim_task(meta, task_id=task.task_id)
+
+        artifacts = [ArtifactEntry(name="missing.json", type="data", path="output/missing.json")]
+        with pytest.raises(FileNotFoundError):
+            service.complete_task(meta, task.task_id, artifacts)
+
+    def test_complete_unclaimed_task_raises(self, service, meta) -> None:
+        """Cannot complete a task that isn't claimed."""
+        task = service.create_task(meta, list_id="list-1", title="Not claimed")
+
+        with pytest.raises(InvalidStateError):
+            service.complete_task(meta, task.task_id, [])
+
+    def test_complete_by_wrong_agent_raises(self, service, meta, meta_b) -> None:
+        """An agent cannot complete a task claimed by another agent."""
+        task = service.create_task(meta, list_id="list-1", title="Wrong agent")
+        service.claim_task(meta, task_id=task.task_id)
+
+        with pytest.raises(OwnershipError):
+            service.complete_task(meta_b, task.task_id, [])
+
+    def test_complete_nonexistent_task_raises(self, service, meta) -> None:
+        """Completing a nonexistent task raises TaskNotFoundError."""
+        with pytest.raises(TaskNotFoundError):
+            service.complete_task(meta, "nonexistent", [])
+
+
+class TestDependencyResolution:
+    """Tests for dependency-based task unblocking."""
+
+    def test_completing_dep_unblocks_task(self, service, meta) -> None:
+        """Completing a dependency moves blocked tasks to pending."""
+        dep = service.create_task(meta, list_id="list-1", title="Dependency")
+        blocked = service.create_task(
+            meta,
+            list_id="list-1",
+            title="Depends on dep",
+            dependencies=[dep.task_id],
+        )
+        assert blocked.status == TaskStatus.BLOCKED
+
+        service.claim_task(meta, task_id=dep.task_id)
+        service.complete_task(meta, dep.task_id, [])
+
+        refreshed = service.get_task(blocked.task_id)
+        assert refreshed.status == TaskStatus.PENDING
+
+    def test_partial_deps_stay_blocked(self, service, meta) -> None:
+        """A task stays blocked if only some dependencies are completed."""
+        dep1 = service.create_task(meta, list_id="list-1", title="Dep 1")
+        dep2 = service.create_task(meta, list_id="list-1", title="Dep 2")
+        blocked = service.create_task(
+            meta,
+            list_id="list-1",
+            title="Needs both",
+            dependencies=[dep1.task_id, dep2.task_id],
+        )
+
+        service.claim_task(meta, task_id=dep1.task_id)
+        service.complete_task(meta, dep1.task_id, [])
+
+        refreshed = service.get_task(blocked.task_id)
+        assert refreshed.status == TaskStatus.BLOCKED
+
+
+class TestFailTask:
+    """Tests for task failure."""
+
+    def test_fail_claimed_task(self, service, meta) -> None:
+        """A claimed task can be marked as failed with a reason."""
+        task = service.create_task(meta, list_id="list-1", title="Will fail")
+        service.claim_task(meta, task_id=task.task_id)
+
+        failed = service.fail_task(meta, task.task_id, "Out of memory")
+        assert failed.status == TaskStatus.FAILED
+        assert failed.failure_reason == "Out of memory"
+
+    def test_fail_unclaimed_task_raises(self, service, meta) -> None:
+        """Cannot fail a task that isn't claimed."""
+        task = service.create_task(meta, list_id="list-1", title="Pending")
+        with pytest.raises(InvalidStateError):
+            service.fail_task(meta, task.task_id, "Should not work")
+
+    def test_fail_by_wrong_agent_raises(self, service, meta, meta_b) -> None:
+        """An agent cannot fail a task claimed by another agent."""
+        task = service.create_task(meta, list_id="list-1", title="Not yours")
+        service.claim_task(meta, task_id=task.task_id)
+
+        with pytest.raises(OwnershipError):
+            service.fail_task(meta_b, task.task_id, "Unauthorized")
+
+    def test_fail_nonexistent_task_raises(self, service, meta) -> None:
+        """Failing a nonexistent task raises TaskNotFoundError."""
+        with pytest.raises(TaskNotFoundError):
+            service.fail_task(meta, "nonexistent", "Gone")
+
+
+class TestHeartbeat:
+    """Tests for heartbeat updates."""
+
+    def test_heartbeat_updates_timestamp(self, service, meta) -> None:
+        """Heartbeat updates the timestamp for the owning agent."""
+        task = service.create_task(meta, list_id="list-1", title="Heartbeat")
+        claimed = service.claim_task(meta, task_id=task.task_id)
+        old_heartbeat = claimed.heartbeat
+
+        time.sleep(0.01)
+
+        service.heartbeat(meta, task.task_id)
+        refreshed = service.get_task(task.task_id)
+        assert refreshed.heartbeat > old_heartbeat  # type: ignore[operator]
+
+    def test_heartbeat_wrong_agent_raises(self, service, meta, meta_b) -> None:
+        """An agent cannot heartbeat a task it doesn't own."""
+        task = service.create_task(meta, list_id="list-1", title="Not yours")
+        service.claim_task(meta, task_id=task.task_id)
+
+        with pytest.raises(OwnershipError):
+            service.heartbeat(meta_b, task.task_id)
+
+    def test_heartbeat_nonexistent_task_raises(self, service, meta) -> None:
+        """Heartbeat on a nonexistent task raises TaskNotFoundError."""
+        with pytest.raises(TaskNotFoundError):
+            service.heartbeat(meta, "nonexistent")
+
+
+class TestGetTask:
+    """Tests for single task retrieval."""
+
+    def test_get_existing_task(self, service, meta) -> None:
+        """An existing task can be retrieved by ID."""
+        task = service.create_task(meta, list_id="list-1", title="Findme")
+        found = service.get_task(task.task_id)
+        assert found.task_id == task.task_id
+        assert found.title == "Findme"
+
+    def test_get_nonexistent_task_raises(self, service, meta) -> None:
+        """Retrieving a nonexistent task raises TaskNotFoundError."""
+        with pytest.raises(TaskNotFoundError):
+            service.get_task("nonexistent")
+
+
+class TestGetTaskArtifacts:
+    """Tests for artifact retrieval."""
+
+    def test_get_artifacts_resolved_paths(self, service, meta) -> None:
+        """Artifact paths are resolved to absolute paths."""
+        task = service.create_task(meta, list_id="list-1", title="Artifacts")
+        service.claim_task(meta, task_id=task.task_id)
+
+        service.storage.write_file(f"{task.rel_path}out/data.json", b"{}")
+        artifacts = [ArtifactEntry(name="data.json", type="data", path="out/data.json")]
+        service.complete_task(meta, task.task_id, artifacts)
+
+        result = service.get_task_artifacts(task.task_id)
+        assert "data.json" in result
+        assert result["data.json"].endswith("out/data.json")
+
+    def test_get_artifacts_uncompleted_raises(self, service, meta) -> None:
+        """Cannot get artifacts for a non-completed task."""
+        task = service.create_task(meta, list_id="list-1", title="Not done")
+        with pytest.raises(InvalidStateError):
+            service.get_task_artifacts(task.task_id)
+
+    def test_get_artifacts_nonexistent_raises(self, service, meta) -> None:
+        """Getting artifacts for a nonexistent task raises TaskNotFoundError."""
+        with pytest.raises(TaskNotFoundError):
+            service.get_task_artifacts("nonexistent")
+
+
+class TestListTasks:
+    """Tests for task listing."""
+
+    def test_list_all_in_list(self, service, meta) -> None:
+        """All tasks in a list are returned."""
+        service.create_task(meta, list_id="list-1", title="T1")
+        service.create_task(meta, list_id="list-1", title="T2")
+        service.create_task(meta, list_id="list-2", title="T3")
+
+        tasks = service.list_tasks("list-1")
+        assert len(tasks) == 2
+
+    def test_list_filtered_by_status(self, service, meta) -> None:
+        """Tasks can be filtered by status."""
+        t1 = service.create_task(meta, list_id="list-1", title="T1")
+        service.create_task(meta, list_id="list-1", title="T2")
+        service.claim_task(meta, task_id=t1.task_id)
+
+        claimed = service.list_tasks("list-1", status=TaskStatus.CLAIMED)
+        assert len(claimed) == 1
+        assert claimed[0].task_id == t1.task_id
