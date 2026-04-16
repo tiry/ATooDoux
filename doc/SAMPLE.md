@@ -256,9 +256,50 @@ except TaskServiceError as e:
     print(f"Service error: {e}")
 ```
 
-## Import and Export Tasks
+## Load a Todolist from YAML
+
+The loader module supports a human-friendly YAML format where dependencies
+reference other tasks by title rather than UUID.
+
+```python
+from agenttoodoux import create_service, ExecutionMetadata, Settings
+from agenttoodoux import load_todolist_yaml, load_todolist_file
+
+settings = Settings(database_url="sqlite:///:memory:", storage_root="/tmp/atd_load/")
+service = create_service(settings)
+meta = ExecutionMetadata(agent_id="planner")
+
+# Load from a YAML string
+yaml_content = """
+list_id: "my-project"
+tasks:
+  - title: "Research"
+    input_data: {topic: "concurrency"}
+  - title: "Implement"
+    dependencies:
+      - "Research"
+  - title: "Test"
+    dependencies:
+      - "Implement"
+"""
+title_to_id = load_todolist_yaml(service, meta, yaml_content)
+print(title_to_id)
+# {"Research": "a1b2...", "Implement": "c3d4...", "Test": "e5f6..."}
+
+# Or load directly from a file
+title_to_id = load_todolist_file(service, meta, "path/to/todolist.yaml")
+
+# Tasks are now created with real UUIDs and proper dependency chains
+tasks = service.list_tasks("my-project")
+for t in tasks:
+    print(f"{t.title} [{t.status.value}] deps={t.dependencies}")
+```
+
+## Import and Export Tasks (Machine Format)
 
 Tasks can be exported to JSON or YAML for backup, migration, or inter-system exchange.
+This format includes all fields with real UUIDs -- different from the human-friendly
+todolist format above.
 
 ```python
 from agenttoodoux import (

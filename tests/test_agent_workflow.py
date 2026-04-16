@@ -8,9 +8,9 @@ of who completed what with what outcome.
 from pathlib import Path
 
 import pytest
-import yaml
 
 from agenttoodoux.db import DBManager
+from agenttoodoux.loader import load_todolist_file
 from agenttoodoux.manifest import ArtifactEntry, read_manifest
 from agenttoodoux.metadata import ExecutionMetadata
 from agenttoodoux.models import TaskStatus
@@ -19,41 +19,6 @@ from agenttoodoux.service import TaskService
 from agenttoodoux.storage.local import LocalStorageProvider
 
 DATA_DIR = Path(__file__).parent / "data"
-
-
-def _load_todolist_yaml(path: Path) -> dict:
-    """Load a todolist YAML file and return its parsed content."""
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
-
-
-def _create_tasks_from_yaml(
-    service: TaskService,
-    meta: ExecutionMetadata,
-    yaml_data: dict,
-) -> dict[str, str]:
-    """Create tasks from YAML data, resolving title-based dependencies.
-
-    Returns:
-        Mapping of task title to task_id for dependency resolution.
-    """
-    list_id = yaml_data["list_id"]
-    title_to_id: dict[str, str] = {}
-
-    # First pass: create tasks without dependencies to get IDs
-    for task_def in yaml_data["tasks"]:
-        dep_titles = task_def.get("dependencies", [])
-        dep_ids = [title_to_id[t] for t in dep_titles]
-
-        task = service.create_task(
-            meta,
-            list_id=list_id,
-            title=task_def["title"],
-            input_data=task_def.get("input_data"),
-            dependencies=dep_ids if dep_ids else None,
-        )
-        title_to_id[task_def["title"]] = task.task_id
-
-    return title_to_id
 
 
 def _agent_work_on_task(
@@ -66,7 +31,6 @@ def _agent_work_on_task(
     meta = ExecutionMetadata(agent_id=agent_id)
     service.claim_task(meta, task_id=task_id)
 
-    # Write an artifact
     task = service.get_task(task_id)
     artifact_path = f"{task.rel_path}output/result.json"
     service.storage.write_file(artifact_path, output_content)
@@ -93,12 +57,9 @@ class TestAgentWorkflow:
         svc = workflow_service
         lead = ExecutionMetadata(agent_id="lead-agent")
 
-        # --- Load and create both todolists ---
-        backend_yaml = _load_todolist_yaml(DATA_DIR / "todolist_backend.yaml")
-        frontend_yaml = _load_todolist_yaml(DATA_DIR / "todolist_frontend.yaml")
-
-        backend_titles = _create_tasks_from_yaml(svc, lead, backend_yaml)
-        frontend_titles = _create_tasks_from_yaml(svc, lead, frontend_yaml)
+        # --- Load both todolists using the library loader ---
+        backend_titles = load_todolist_file(svc, lead, str(DATA_DIR / "todolist_backend.yaml"))
+        frontend_titles = load_todolist_file(svc, lead, str(DATA_DIR / "todolist_frontend.yaml"))
 
         # Verify initial state
         backend_tasks = svc.list_tasks("backend-api")
@@ -107,7 +68,6 @@ class TestAgentWorkflow:
         assert len(frontend_tasks) == 5
 
         # --- Backend delegation ---
-        # Task 1: no deps, should be pending
         _agent_work_on_task(
             svc,
             "db-agent",
@@ -115,7 +75,6 @@ class TestAgentWorkflow:
             b'{"tables": ["users", "sessions", "permissions"]}',
         )
 
-        # Tasks 2 & 3 should now be unblocked (both depend on schema)
         _agent_work_on_task(
             svc,
             "auth-agent",
@@ -129,7 +88,6 @@ class TestAgentWorkflow:
             b'{"status": "endpoint_created"}',
         )
 
-        # Task 4 depends on login endpoint
         _agent_work_on_task(
             svc,
             "session-agent",
@@ -137,7 +95,6 @@ class TestAgentWorkflow:
             b'{"strategy": "jwt", "ttl": 3600}',
         )
 
-        # Task 5 depends on registration + login + session
         _agent_work_on_task(
             svc,
             "qa-agent",
@@ -153,7 +110,6 @@ class TestAgentWorkflow:
             b'{"pages": ["login", "dashboard", "profile"]}',
         )
 
-        # Three pages now unblocked
         _agent_work_on_task(
             svc,
             "ui-agent",
@@ -173,7 +129,6 @@ class TestAgentWorkflow:
             b'{"route": "/profile", "components": 7}',
         )
 
-        # E2E depends on all three pages
         _agent_work_on_task(
             svc,
             "e2e-agent",

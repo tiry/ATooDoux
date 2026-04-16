@@ -19,6 +19,7 @@ from agenttoodoux.errors import (
     TaskNotFoundError,
     TaskServiceError,
 )
+from agenttoodoux.loader import load_todolist_file, load_todolist_yaml
 from agenttoodoux.manifest import ArtifactEntry, Manifest
 from agenttoodoux.metadata import ExecutionMetadata
 from agenttoodoux.models import Task, TaskStatus
@@ -53,6 +54,8 @@ __all__ = [
     "import_tasks_from_file",
     "import_tasks_json",
     "import_tasks_yaml",
+    "load_todolist_file",
+    "load_todolist_yaml",
 ]
 
 

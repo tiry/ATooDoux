@@ -170,9 +170,38 @@ All paths in the API are relative to `STORAGE_ROOT`. The `StorageProvider` resol
 
 ## Task Serialization Format
 
-Tasks can be exported and imported as JSON or YAML via the `serialization` module. The serialized format uses `Task.to_dict()` which produces a plain dictionary.
+The system supports two distinct YAML/JSON formats for different use cases.
 
-### `to_dict()` output format
+### Todolist format (planning)
+
+Human-authored format for defining task lists with title-based dependencies.
+Loaded via `load_todolist_yaml()` / `load_todolist_file()` from the `loader` module.
+
+```yaml
+list_id: "backend-api"
+tasks:
+  - title: "Design database schema"
+    input_data:
+      scope: "users, sessions"
+  - title: "Implement login"
+    dependencies:
+      - "Design database schema"
+```
+
+**Key characteristics**:
+- Dependencies reference other tasks **by title** (not UUID)
+- Tasks must be listed in **topological order** (dependencies before dependents)
+- Titles must be **unique** within a todolist
+- No `task_id`, `rel_path`, `status`, or timestamps -- these are generated on import
+- The loader calls `service.create_task()` for each entry, resolving title-based
+  dependencies to real UUIDs as it goes
+
+Source: `src/agenttoodoux/loader.py`
+
+### Export format (backup / migration)
+
+Machine-generated format produced by `export_tasks_json()` / `export_tasks_yaml()`.
+A faithful dump of the database state using `Task.to_dict()`.
 
 ```json
 {
@@ -195,11 +224,12 @@ Tasks can be exported and imported as JSON or YAML via the `serialization` modul
 **Type conversions**:
 - `status` -> string value (`"pending"`, `"claimed"`, etc.)
 - `heartbeat`, `created_at`, `updated_at` -> ISO 8601 strings (or `null`)
+- Dependencies reference tasks **by UUID**
 - All other fields passed through as-is
 
 `Task.from_dict()` reverses these conversions, parsing ISO 8601 strings back to `datetime` objects and status strings back to `TaskStatus` enums.
 
-### File formats
+### File I/O
 
 `export_tasks_to_file()` / `import_tasks_from_file()` auto-detect the format from the file extension:
 - `.json` -> JSON array of task dicts

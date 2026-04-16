@@ -81,7 +81,12 @@ class ExecutionMetadata(BaseModel):
 
 ### 4.3 Serialization
 
-Tasks support import/export via JSON and YAML through the `serialization` module:
+Two formats are supported for different use cases:
+
+**Todolist format** (human-friendly, for planning) -- via the `loader` module:
+* **`load_todolist_yaml`** / **`load_todolist_file`**: Load YAML files where dependencies reference tasks by title. Tasks must be listed in topological order. The loader creates tasks via `TaskService`, resolving title-based dependencies to real UUIDs.
+
+**Export format** (machine, for backup/migration) -- via the `serialization` module:
 * **`Task.to_dict()`** / **`Task.from_dict()`**: Convert individual tasks to/from plain dictionaries with ISO 8601 datetime strings and string enum values.
 * **`export_tasks_json`** / **`import_tasks_json`**: Serialize/deserialize task lists as JSON strings.
 * **`export_tasks_yaml`** / **`import_tasks_yaml`**: Serialize/deserialize task lists as YAML strings.

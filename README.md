@@ -34,7 +34,8 @@ toodoux/
 │       ├── queries.py               # Read-only task queries
 │       ├── claiming.py              # Atomic task claiming logic
 │       ├── service.py               # TaskService (create/complete/fail/heartbeat)
-│       ├── serialization.py         # JSON/YAML task import/export
+│       ├── serialization.py         # JSON/YAML task export/import (machine format)
+│       ├── loader.py                # YAML todolist loader (human-friendly format)
 │       └── reaper.py                # Heartbeat reaper for stale tasks
 ├── tests/
 │   ├── conftest.py                  # Shared fixtures

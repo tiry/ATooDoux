@@ -42,7 +42,8 @@ claiming.py        Atomic claim logic (claim by ID, claim next in list)
     |
 service.py         TaskService (extends TaskQueries) - create, claim, heartbeat, complete, fail
     |
-serialization.py   JSON/YAML export/import for task lists
+serialization.py   JSON/YAML export/import for task lists (machine format)
+loader.py          YAML todolist loader (human-friendly format, title-based deps)
     |
 reaper.py          HeartbeatReaper - recovers stale claimed tasks
     |
@@ -65,9 +66,10 @@ __init__.py        Public API re-exports + create_service() factory
 | `queries.py` | 132 | Read-only queries + `_snapshot_task` | db, models, manifest |
 | `claiming.py` | 113 | Atomic claim operations | models, queries, errors |
 | `service.py` | 190 | `TaskService` (full lifecycle) | queries, claiming, manifest |
-| `serialization.py` | 110 | JSON/YAML task import/export | models, pyyaml |
+| `serialization.py` | 110 | JSON/YAML task export/import (machine format) | models, pyyaml |
+| `loader.py` | 104 | YAML todolist loader (human-friendly, title-based deps) | service, pyyaml |
 | `reaper.py` | 106 | `HeartbeatReaper` | db, models |
-| `__init__.py` | 89 | Public API + `create_service()` | all modules |
+| `__init__.py` | 92 | Public API + `create_service()` | all modules |
 
 ## Key Conventions
 

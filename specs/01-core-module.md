@@ -34,7 +34,8 @@ Initial implementation of the AgentTooDoux task management module, covering:
 - `queries.py` - Read-only query methods (get_task, list_tasks, get_task_artifacts)
 - `claiming.py` - Atomic task claiming logic (claim by ID, claim next in list)
 - `service.py` - TaskService (create, heartbeat, complete, fail)
-- `serialization.py` - JSON/YAML task import/export
+- `serialization.py` - JSON/YAML task export/import (machine format)
+- `loader.py` - YAML todolist loader (human-friendly, title-based deps)
 - `reaper.py` - HeartbeatReaper
 - `__init__.py` - Public API, create_service factory
 
