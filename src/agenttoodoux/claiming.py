@@ -2,11 +2,12 @@
 
 Handles atomic claim operations for both specific tasks and
 list-based discovery of the next actionable task.
+Priority-aware: prefers highest priority (lowest number) first.
 """
 
 from datetime import UTC, datetime
 
-from sqlalchemy import update
+from sqlalchemy import case, update
 from sqlalchemy.orm import Session
 
 from agenttoodoux.errors import (
@@ -25,17 +26,7 @@ def claim_task(
     list_id: str | None = None,
     task_id: str | None = None,
 ) -> Task | None:
-    """Atomically claim an actionable task for the requesting agent.
-
-    Args:
-        session: Active database session.
-        meta: Execution metadata identifying the calling agent.
-        list_id: Optional list to search for claimable tasks.
-        task_id: Optional specific task to claim.
-
-    Returns:
-        The claimed Task, or None if no task is available.
-    """
+    """Atomically claim an actionable task for the requesting agent."""
     if task_id is None and list_id is None:
         raise TaskServiceError("Either list_id or task_id must be provided")
 
@@ -73,11 +64,15 @@ def _claim_next(
     list_id: str,
     now: datetime,
 ) -> Task | None:
-    """Find and claim the next actionable task in a list."""
+    """Find and claim the next actionable task, prioritized."""
     pending_tasks = (
         session.query(Task)
         .filter(Task.list_id == list_id, Task.status == TaskStatus.PENDING)
-        .order_by(Task.created_at)
+        .order_by(
+            case((Task.priority.is_(None), 1), else_=0),
+            Task.priority,
+            Task.created_at,
+        )
         .all()
     )
     for candidate in pending_tasks:

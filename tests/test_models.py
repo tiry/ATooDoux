@@ -24,8 +24,8 @@ class TestTaskStatus:
         assert issubclass(TaskStatus, enum.StrEnum)
 
     def test_all_statuses(self) -> None:
-        """There are exactly 5 statuses."""
-        assert len(TaskStatus) == 5
+        """There are exactly 6 statuses."""
+        assert len(TaskStatus) == 6
 
 
 class TestTaskModel:
@@ -140,11 +140,15 @@ class TestTaskSerialization:
             "parent_id",
             "status",
             "title",
+            "task_type",
+            "priority",
+            "labels",
             "input_data",
             "rel_path",
             "claimed_by",
             "heartbeat",
             "dependencies",
+            "discovered_from",
             "failure_reason",
             "created_at",
             "updated_at",
@@ -191,10 +195,14 @@ class TestTaskSerialization:
             "rel_path": "list-1/nil-001/",
             "status": "pending",
             "parent_id": None,
+            "task_type": None,
+            "priority": None,
+            "labels": [],
             "input_data": None,
             "claimed_by": None,
             "heartbeat": None,
             "dependencies": [],
+            "discovered_from": None,
             "failure_reason": None,
             "created_at": None,
             "updated_at": None,

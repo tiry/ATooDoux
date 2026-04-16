@@ -7,14 +7,9 @@ operations: creation, claiming, completion, failure, and heartbeat.
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy.orm import Session
-
 from agenttoodoux.claiming import claim_task
-from agenttoodoux.errors import (
-    InvalidStateError,
-    OwnershipError,
-    TaskNotFoundError,
-)
+from agenttoodoux.errors import TaskNotFoundError
+from agenttoodoux.helpers import unblock_dependents, validate_ownership
 from agenttoodoux.manifest import (
     ArtifactEntry,
     Manifest,
@@ -41,21 +36,26 @@ class TaskService(TaskQueries):
         input_data: dict | None = None,
         parent_id: str | None = None,
         dependencies: list[str] | None = None,
+        priority: int | None = None,
+        task_type: str | None = None,
+        labels: list[str] | None = None,
+        discovered_from: str | None = None,
     ) -> Task:
         """Create a new task and its directory structure.
 
         Raises:
-            TaskNotFoundError: If parent_id is given but does not exist.
+            TaskNotFoundError: If parent_id or discovered_from don't exist.
         """
         task_id = str(uuid.uuid4())
         rel_path = f"{list_id}/{task_id}/"
 
         with self.db.get_session() as session:
-            # Validate parent exists if provided
             if parent_id is not None:
-                parent = session.get(Task, parent_id)
-                if parent is None:
+                if session.get(Task, parent_id) is None:
                     raise TaskNotFoundError(f"Parent task not found: {parent_id}")
+            if discovered_from is not None:
+                if session.get(Task, discovered_from) is None:
+                    raise TaskNotFoundError(f"Source task not found: {discovered_from}")
 
             task = Task(
                 task_id=task_id,
@@ -64,6 +64,10 @@ class TaskService(TaskQueries):
                 input_data=input_data,
                 parent_id=parent_id,
                 dependencies=dependencies or [],
+                priority=priority,
+                task_type=task_type,
+                labels=labels or [],
+                discovered_from=discovered_from,
                 rel_path=rel_path,
             )
             if dependencies:
@@ -83,28 +87,20 @@ class TaskService(TaskQueries):
     ) -> Task | None:
         """Atomically claim an actionable task for the requesting agent.
 
-        Args:
-            meta: Execution metadata identifying the calling agent.
-            list_id: Optional list to search for claimable tasks.
-            task_id: Optional specific task to claim.
-
-        Returns:
-            The claimed Task, or None if no task is available.
+        When claiming from a list, highest priority (lowest number) is
+        selected first. Tasks with no priority sort last.
         """
         with self.db.get_session() as session:
             return claim_task(session, meta, list_id, task_id)
 
     def heartbeat(self, meta: ExecutionMetadata, task_id: str) -> None:
-        """Update the heartbeat timestamp for a claimed task.
-
-        Raises:
-            TaskNotFoundError: If the task does not exist.
-            OwnershipError: If the agent does not own the task.
-        """
+        """Update the heartbeat timestamp for a claimed task."""
         with self.db.get_session() as session:
             task = session.get(Task, task_id)
             if task is None:
                 raise TaskNotFoundError(f"Task not found: {task_id}")
+            from agenttoodoux.errors import OwnershipError
+
             if task.claimed_by != meta.agent_id:
                 raise OwnershipError(f"Agent {meta.agent_id} does not own task {task_id}")
             task.heartbeat = datetime.now(UTC)
@@ -115,16 +111,9 @@ class TaskService(TaskQueries):
         task_id: str,
         artifacts: list[ArtifactEntry],
     ) -> Task:
-        """Mark a task as completed and write its artifact manifest.
-
-        Raises:
-            TaskNotFoundError: If the task does not exist.
-            OwnershipError: If the agent does not own the task.
-            InvalidStateError: If the task is not currently claimed.
-            FileNotFoundError: If a declared artifact file is missing.
-        """
+        """Mark a task as completed and write its artifact manifest."""
         with self.db.get_session() as session:
-            task = _validate_ownership(session, meta, task_id)
+            task = validate_ownership(session, meta.agent_id, task_id)
             checksums = self._verify_artifacts(task, artifacts)
 
             manifest = Manifest(
@@ -137,8 +126,7 @@ class TaskService(TaskQueries):
 
             task.status = TaskStatus.COMPLETED
             task.heartbeat = datetime.now(UTC)
-            _unblock_dependents(session, task_id)
-
+            unblock_dependents(session, task_id)
             return _snapshot_task(task)
 
     def fail_task(
@@ -147,15 +135,9 @@ class TaskService(TaskQueries):
         task_id: str,
         reason: str,
     ) -> Task:
-        """Mark a task as failed with a reason.
-
-        Raises:
-            TaskNotFoundError: If the task does not exist.
-            OwnershipError: If the agent does not own the task.
-            InvalidStateError: If the task is not currently claimed.
-        """
+        """Mark a task as failed with a reason."""
         with self.db.get_session() as session:
-            task = _validate_ownership(session, meta, task_id)
+            task = validate_ownership(session, meta.agent_id, task_id)
             task.status = TaskStatus.FAILED
             task.failure_reason = reason
             return _snapshot_task(task)
@@ -170,31 +152,3 @@ class TaskService(TaskQueries):
             data = self.storage.read_file(artifact_path)
             checksums[artifact.name] = compute_checksum(data)
         return checksums
-
-
-def _validate_ownership(session: Session, meta: ExecutionMetadata, task_id: str) -> Task:
-    """Validate that a task exists, is claimed, and owned by the agent."""
-    task = session.get(Task, task_id)
-    if task is None:
-        raise TaskNotFoundError(f"Task not found: {task_id}")
-    if task.status != TaskStatus.CLAIMED:
-        raise InvalidStateError(f"Task {task_id} is not claimed (status: {task.status.value})")
-    if task.claimed_by != meta.agent_id:
-        raise OwnershipError(f"Agent {meta.agent_id} does not own task {task_id}")
-    return task
-
-
-def _unblock_dependents(session: Session, completed_task_id: str) -> None:
-    """Move blocked tasks to pending if all their dependencies are now met."""
-    blocked_tasks = session.query(Task).filter(Task.status == TaskStatus.BLOCKED).all()
-    for task in blocked_tasks:
-        deps = task.dependencies or []
-        if completed_task_id not in deps:
-            continue
-        completed_count = (
-            session.query(Task)
-            .filter(Task.task_id.in_(deps), Task.status == TaskStatus.COMPLETED)
-            .count()
-        )
-        if completed_count == len(deps):
-            task.status = TaskStatus.PENDING

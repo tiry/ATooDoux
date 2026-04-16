@@ -1,13 +1,19 @@
 # Backend API project todolist
-# Dependencies reference other tasks by title (resolved at load time)
+# Demonstrates priority, types, labels, and dependencies
 list_id: "backend-api"
 tasks:
   - title: "Design database schema"
+    type: "task"
+    priority: 1
+    labels: ["backend", "database"]
     input_data:
       scope: "users, sessions, permissions"
       db_engine: "postgresql"
 
   - title: "Implement user registration"
+    type: "feature"
+    priority: 1
+    labels: ["backend", "auth"]
     input_data:
       endpoint: "/api/register"
       method: "POST"
@@ -15,6 +21,9 @@ tasks:
       - "Design database schema"
 
   - title: "Implement login endpoint"
+    type: "feature"
+    priority: 1
+    labels: ["backend", "auth"]
     input_data:
       endpoint: "/api/login"
       method: "POST"
@@ -22,6 +31,9 @@ tasks:
       - "Design database schema"
 
   - title: "Implement session management"
+    type: "feature"
+    priority: 2
+    labels: ["backend", "auth"]
     input_data:
       strategy: "jwt"
       ttl_minutes: 60
@@ -29,6 +41,9 @@ tasks:
       - "Implement login endpoint"
 
   - title: "Write API integration tests"
+    type: "task"
+    priority: 2
+    labels: ["backend", "testing"]
     input_data:
       coverage_target: "90%"
     dependencies:

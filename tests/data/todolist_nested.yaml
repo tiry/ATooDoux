@@ -1,34 +1,48 @@
-# Nested task hierarchy test data (3 levels deep)
-# Uses both parent references and dependencies
+# Nested task hierarchy with types, priorities, labels, and discovered_from
 list_id: "platform-build"
 tasks:
-  # --- Level 0: Top-level epic ---
+  # Level 0: Epic
   - title: "Build authentication system"
+    type: "epic"
+    priority: 0
+    labels: ["auth", "platform"]
     input_data:
       type: "epic"
       priority: "high"
 
-  # --- Level 1: Features (children of epic) ---
+  # Level 1: Features
   - title: "User registration flow"
+    type: "feature"
+    priority: 1
+    labels: ["auth", "registration"]
     parent: "Build authentication system"
     input_data:
       type: "feature"
       scope: "signup form, email verification"
 
   - title: "Login and session management"
+    type: "feature"
+    priority: 1
+    labels: ["auth", "login"]
     parent: "Build authentication system"
     input_data:
       type: "feature"
       scope: "login form, JWT tokens, session store"
 
-  # --- Level 2: Implementation tasks (grandchildren of epic) ---
+  # Level 2: Tasks
   - title: "Create signup form component"
+    type: "task"
+    priority: 2
+    labels: ["frontend", "auth"]
     parent: "User registration flow"
     input_data:
       type: "task"
       framework: "react"
 
   - title: "Implement email verification API"
+    type: "task"
+    priority: 2
+    labels: ["backend", "auth"]
     parent: "User registration flow"
     dependencies:
       - "Create signup form component"
@@ -37,12 +51,18 @@ tasks:
       endpoint: "/api/verify-email"
 
   - title: "Build login form component"
+    type: "task"
+    priority: 2
+    labels: ["frontend", "auth"]
     parent: "Login and session management"
     input_data:
       type: "task"
       framework: "react"
 
   - title: "Implement JWT token service"
+    type: "task"
+    priority: 2
+    labels: ["backend", "auth"]
     parent: "Login and session management"
     dependencies:
       - "Build login form component"
@@ -50,9 +70,13 @@ tasks:
       type: "task"
       strategy: "RS256"
 
-  # --- Level 2: Cross-cutting task depending on both branches ---
+  # Cross-cutting: discovered during feature work
   - title: "Write auth integration tests"
+    type: "task"
+    priority: 3
+    labels: ["testing", "auth"]
     parent: "Build authentication system"
+    discovered_from: "User registration flow"
     dependencies:
       - "Implement email verification API"
       - "Implement JWT token service"

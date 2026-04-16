@@ -1,18 +1,17 @@
 """Todolist loader for AgentTooDoux.
 
 Loads human-authored todolist YAML files and creates tasks via
-the TaskService, resolving title-based dependencies and parent
-references to real task IDs.
+the TaskService, resolving title-based dependencies, parent
+references, and discovered_from links to real task IDs.
 
-This handles the "planning" format where tasks reference dependencies
-and parents by title rather than UUID, as opposed to the "export"
-format in serialization.py which uses fully-specified task dicts.
+Supports all task fields: type, priority, labels, and gates.
 """
 
 from pathlib import Path
 
 import yaml
 
+from agenttoodoux.gates import GateService
 from agenttoodoux.metadata import ExecutionMetadata
 from agenttoodoux.service import TaskService
 
@@ -21,80 +20,58 @@ def load_todolist_yaml(
     service: TaskService,
     meta: ExecutionMetadata,
     data: str,
+    gate_service: GateService | None = None,
 ) -> dict[str, str]:
     """Load a todolist from a YAML string and create tasks.
 
-    The YAML format is human-friendly, with dependencies and parent
-    declared by task title rather than UUID::
+    The YAML format supports all task fields::
 
         list_id: "my-project"
         tasks:
-          - title: "Parent task"
-            input_data: {key: "value"}
-          - title: "Child task"
-            parent: "Parent task"
-            dependencies:
-              - "Parent task"
-
-    Tasks must be listed in topological order (dependencies and parents
-    before their dependents/children). Titles must be unique.
+          - title: "Design"
+            type: "task"
+            priority: 1
+            labels: ["backend"]
+          - title: "Implement"
+            parent: "Design"
+            dependencies: ["Design"]
+            discovered_from: "Design"
+          - title: "Approval"
+            gate:
+              type: human
+              approvers: ["qa-lead"]
 
     Args:
         service: TaskService to create tasks in.
-        meta: ExecutionMetadata identifying the agent creating the tasks.
+        meta: ExecutionMetadata identifying the creating agent.
         data: YAML string containing the todolist.
+        gate_service: Optional GateService for creating gates.
 
     Returns:
         Mapping of task title to generated task_id.
-
-    Raises:
-        KeyError: If a dependency or parent references a title not yet created.
-        yaml.YAMLError: If the YAML is malformed.
     """
     parsed = yaml.safe_load(data)
-    return _create_tasks(service, meta, parsed)
+    return _create_tasks(service, meta, parsed, gate_service)
 
 
 def load_todolist_file(
     service: TaskService,
     meta: ExecutionMetadata,
     path: str,
+    gate_service: GateService | None = None,
 ) -> dict[str, str]:
-    """Load a todolist from a YAML file and create tasks.
-
-    Convenience wrapper around load_todolist_yaml that reads
-    from a file path.
-
-    Args:
-        service: TaskService to create tasks in.
-        meta: ExecutionMetadata identifying the agent creating the tasks.
-        path: Path to a .yaml or .yml file.
-
-    Returns:
-        Mapping of task title to generated task_id.
-    """
+    """Load a todolist from a YAML file and create tasks."""
     content = Path(path).read_text(encoding="utf-8")
-    return load_todolist_yaml(service, meta, content)
+    return load_todolist_yaml(service, meta, content, gate_service)
 
 
 def _create_tasks(
     service: TaskService,
     meta: ExecutionMetadata,
     yaml_data: dict,
+    gate_service: GateService | None = None,
 ) -> dict[str, str]:
-    """Create tasks from parsed YAML, resolving title-based references.
-
-    Resolves both ``dependencies`` (list of titles) and ``parent``
-    (single title) to real task UUIDs.
-
-    Args:
-        service: TaskService to create tasks in.
-        meta: ExecutionMetadata for the creating agent.
-        yaml_data: Parsed YAML dict with 'list_id' and 'tasks' keys.
-
-    Returns:
-        Mapping of task title to generated task_id.
-    """
+    """Create tasks from parsed YAML, resolving title-based references."""
     list_id = yaml_data["list_id"]
     title_to_id: dict[str, str] = {}
 
@@ -105,6 +82,9 @@ def _create_tasks(
         parent_title = task_def.get("parent")
         parent_id = title_to_id[parent_title] if parent_title else None
 
+        df_title = task_def.get("discovered_from")
+        df_id = title_to_id[df_title] if df_title else None
+
         task = service.create_task(
             meta,
             list_id=list_id,
@@ -112,7 +92,47 @@ def _create_tasks(
             input_data=task_def.get("input_data"),
             parent_id=parent_id,
             dependencies=dep_ids if dep_ids else None,
+            priority=task_def.get("priority"),
+            task_type=task_def.get("type"),
+            labels=task_def.get("labels"),
+            discovered_from=df_id,
         )
         title_to_id[task_def["title"]] = task.task_id
 
+        # Create gate if specified
+        gate_def = task_def.get("gate")
+        if gate_def and gate_service:
+            _create_gate(gate_service, task.task_id, gate_def)
+
     return title_to_id
+
+
+def _create_gate(gate_service: GateService, task_id: str, gate_def: dict) -> None:
+    """Create a gate from a YAML gate definition."""
+    gate_type = gate_def["type"]
+    if gate_type == "human":
+        gate_service.add_human_gate(
+            task_id,
+            approvers=gate_def.get("approvers", []),
+            require_all=gate_def.get("require_all", False),
+        )
+    elif gate_type == "timer":
+        duration = _parse_duration(gate_def["duration"])
+        gate_service.add_timer_gate(task_id, duration_seconds=duration)
+    elif gate_type == "external":
+        gate_service.add_external_gate(
+            task_id,
+            external_type=gate_def["external_type"],
+            external_ref=gate_def["external_ref"],
+            expected_status=gate_def.get("expected_status", "success"),
+        )
+
+
+def _parse_duration(duration_str: str) -> int:
+    """Parse a duration string like '2h', '30m', '7d' to seconds."""
+    unit = duration_str[-1]
+    value = int(duration_str[:-1])
+    multipliers = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+    if unit not in multipliers:
+        raise ValueError(f"Unknown duration unit: {unit}")
+    return value * multipliers[unit]

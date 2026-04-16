@@ -497,3 +497,116 @@ class TestListSubtasks:
         claimed = service.list_subtasks(parent.task_id, status=TaskStatus.CLAIMED)
         assert len(claimed) == 1
         assert claimed[0].task_id == c1.task_id
+
+
+class TestNewFields:
+    """Tests for priority, task_type, labels, and discovered_from."""
+
+    def test_create_task_with_priority(self, service, meta) -> None:
+        """Priority is stored on the task."""
+        task = service.create_task(meta, list_id="l", title="P1", priority=1)
+        assert task.priority == 1
+
+    def test_create_task_with_type_and_labels(self, service, meta) -> None:
+        """task_type and labels are stored."""
+        task = service.create_task(
+            meta,
+            list_id="l",
+            title="Bug",
+            task_type="bug",
+            labels=["security", "urgent"],
+        )
+        assert task.task_type == "bug"
+        assert task.labels == ["security", "urgent"]
+
+    def test_create_task_with_discovered_from(self, service, meta) -> None:
+        """discovered_from links to the originating task."""
+        source = service.create_task(meta, list_id="l", title="Source")
+        found = service.create_task(
+            meta,
+            list_id="l",
+            title="Found during source",
+            discovered_from=source.task_id,
+        )
+        assert found.discovered_from == source.task_id
+
+    def test_invalid_discovered_from_raises(self, service, meta) -> None:
+        """Invalid discovered_from raises TaskNotFoundError."""
+        from agenttoodoux.errors import TaskNotFoundError
+
+        with pytest.raises(TaskNotFoundError, match="Source task not found"):
+            service.create_task(
+                meta,
+                list_id="l",
+                title="Bad ref",
+                discovered_from="nonexistent",
+            )
+
+    def test_claim_respects_priority_order(self, service, meta) -> None:
+        """claim_task(list_id=...) picks highest priority (lowest number) first."""
+        service.create_task(meta, list_id="prio", title="Low", priority=3)
+        service.create_task(meta, list_id="prio", title="High", priority=1)
+        service.create_task(meta, list_id="prio", title="Medium", priority=2)
+
+        claimed = service.claim_task(meta, list_id="prio")
+        assert claimed.title == "High"
+
+    def test_claim_priority_none_sorted_last(self, service, meta) -> None:
+        """Tasks with no priority sort after prioritized ones."""
+        service.create_task(meta, list_id="prio", title="No prio")
+        service.create_task(meta, list_id="prio", title="Has prio", priority=4)
+
+        claimed = service.claim_task(meta, list_id="prio")
+        assert claimed.title == "Has prio"
+
+    def test_list_tasks_filtered_by_type(self, service, meta) -> None:
+        """list_tasks can filter by task_type."""
+        service.create_task(meta, list_id="l", title="Bug", task_type="bug")
+        service.create_task(meta, list_id="l", title="Feature", task_type="feature")
+        service.create_task(meta, list_id="l", title="No type")
+
+        bugs = service.list_tasks("l", task_type="bug")
+        assert len(bugs) == 1
+        assert bugs[0].title == "Bug"
+
+    def test_list_tasks_filtered_by_label(self, service, meta) -> None:
+        """list_tasks can filter by label."""
+        service.create_task(
+            meta,
+            list_id="l",
+            title="Sec bug",
+            labels=["security", "backend"],
+        )
+        service.create_task(
+            meta,
+            list_id="l",
+            title="UI bug",
+            labels=["frontend"],
+        )
+
+        sec_tasks = service.list_tasks("l", label="security")
+        assert len(sec_tasks) == 1
+        assert sec_tasks[0].title == "Sec bug"
+
+    def test_list_ready_tasks(self, service, meta) -> None:
+        """list_ready_tasks returns only unblocked pending tasks."""
+        t1 = service.create_task(meta, list_id="l", title="Ready")
+        service.create_task(
+            meta,
+            list_id="l",
+            title="Blocked",
+            dependencies=[t1.task_id],
+        )
+
+        ready = service.list_ready_tasks("l")
+        assert len(ready) == 1
+        assert ready[0].title == "Ready"
+
+    def test_list_ready_tasks_respects_priority(self, service, meta) -> None:
+        """list_ready_tasks orders by priority."""
+        service.create_task(meta, list_id="l", title="Low", priority=3)
+        service.create_task(meta, list_id="l", title="High", priority=1)
+
+        ready = service.list_ready_tasks("l")
+        assert ready[0].title == "High"
+        assert ready[1].title == "Low"

@@ -1,0 +1,50 @@
+# Gated workflow test data
+# Demonstrates human, timer, and external gates
+list_id: "deploy-pipeline"
+tasks:
+  - title: "Build artifacts"
+    type: "task"
+    priority: 1
+
+  - title: "Deploy to staging"
+    type: "task"
+    priority: 1
+    dependencies:
+      - "Build artifacts"
+
+  - title: "QA approval"
+    type: "task"
+    priority: 1
+    dependencies:
+      - "Deploy to staging"
+    gate:
+      type: human
+      approvers: ["qa-lead", "tech-lead"]
+      require_all: false
+
+  - title: "Cooldown period"
+    type: "task"
+    priority: 1
+    dependencies:
+      - "QA approval"
+    gate:
+      type: timer
+      duration: "2h"
+
+  - title: "Wait for CI"
+    type: "task"
+    priority: 1
+    dependencies:
+      - "QA approval"
+    gate:
+      type: external
+      external_type: "github_ci"
+      external_ref: "repo/run/123"
+      expected_status: "success"
+
+  - title: "Deploy to production"
+    type: "task"
+    priority: 0
+    dependencies:
+      - "Cooldown period"
+      - "Wait for CI"
