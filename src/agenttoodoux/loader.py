@@ -1,10 +1,11 @@
 """Todolist loader for AgentTooDoux.
 
-Loads human-authored todolist YAML files and creates tasks via
-the TaskService, resolving title-based dependencies, parent
-references, and discovered_from links to real task IDs.
+Loads human-authored todolist YAML files (including parameterized
+templates) and creates tasks via the TaskService, resolving
+title-based references and variable placeholders to real values.
 
-Supports all task fields: type, priority, labels, and gates.
+Supports all task fields: type, priority, labels, gates, and
+template variables via a ``context`` parameter.
 """
 
 from pathlib import Path
@@ -21,36 +22,38 @@ def load_todolist_yaml(
     meta: ExecutionMetadata,
     data: str,
     gate_service: GateService | None = None,
+    context: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """Load a todolist from a YAML string and create tasks.
 
-    The YAML format supports all task fields::
+    Supports parameterized templates with ``{variable}`` placeholders
+    in any string value. Declare expected variables in the YAML::
 
-        list_id: "my-project"
+        variables:
+          - user_id
+          - user_name
+        list_id: "onboarding-{user_id}"
         tasks:
-          - title: "Design"
-            type: "task"
-            priority: 1
-            labels: ["backend"]
-          - title: "Implement"
-            parent: "Design"
-            dependencies: ["Design"]
-            discovered_from: "Design"
-          - title: "Approval"
-            gate:
-              type: human
-              approvers: ["qa-lead"]
+          - title: "Gather info for {user_name}"
+            input_data:
+              user_id: "{user_id}"
 
     Args:
         service: TaskService to create tasks in.
         meta: ExecutionMetadata identifying the creating agent.
-        data: YAML string containing the todolist.
+        data: YAML string containing the todolist (or template).
         gate_service: Optional GateService for creating gates.
+        context: Variable values for template substitution.
 
     Returns:
         Mapping of task title to generated task_id.
+
+    Raises:
+        ValueError: If template declares variables but context is missing,
+                    or if required variables are not provided.
     """
     parsed = yaml.safe_load(data)
+    parsed = _apply_context(parsed, context)
     return _create_tasks(service, meta, parsed, gate_service)
 
 
@@ -59,10 +62,50 @@ def load_todolist_file(
     meta: ExecutionMetadata,
     path: str,
     gate_service: GateService | None = None,
+    context: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    """Load a todolist from a YAML file and create tasks."""
+    """Load a todolist from a YAML file and create tasks.
+
+    Accepts an optional ``context`` dict for template variable
+    substitution. See ``load_todolist_yaml`` for details.
+    """
     content = Path(path).read_text(encoding="utf-8")
-    return load_todolist_yaml(service, meta, content, gate_service)
+    return load_todolist_yaml(service, meta, content, gate_service, context)
+
+
+def _apply_context(parsed: dict, context: dict[str, str] | None) -> dict:
+    """Validate declared variables and apply context substitution.
+
+    If the YAML declares a ``variables`` key, all listed variables
+    must be present in ``context``. The ``variables`` key is removed
+    from the result before returning.
+    """
+    declared = parsed.pop("variables", None)
+
+    if declared and not context:
+        raise ValueError(f"Template declares variables {declared} but no context provided")
+    if declared and context:
+        missing = [v for v in declared if v not in context]
+        if missing:
+            raise ValueError(f"Missing template variables: {missing}")
+
+    if context:
+        return _resolve_variables(parsed, context)
+    return parsed
+
+
+def _resolve_variables(data, context: dict[str, str]):  # noqa: ANN001
+    """Recursively substitute {key} placeholders in all string values."""
+    if isinstance(data, str):
+        try:
+            return data.format_map(context)
+        except KeyError:
+            return data  # leave unresolved placeholders as-is
+    if isinstance(data, dict):
+        return {k: _resolve_variables(v, context) for k, v in data.items()}
+    if isinstance(data, list):
+        return [_resolve_variables(item, context) for item in data]
+    return data  # int, float, bool, None -- pass through
 
 
 def _create_tasks(
@@ -99,7 +142,6 @@ def _create_tasks(
         )
         title_to_id[task_def["title"]] = task.task_id
 
-        # Create gate if specified
         gate_def = task_def.get("gate")
         if gate_def and gate_service:
             _create_gate(gate_service, task.task_id, gate_def)

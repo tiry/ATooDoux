@@ -74,7 +74,7 @@ __init__.py        Public API re-exports + create_service() factory
 | `service.py` | 154 | `TaskService` (full lifecycle) | queries, claiming, helpers, manifest |
 | `gates.py` | 200 | `GateService` (human/timer/external gates) | db, models, errors |
 | `serialization.py` | 110 | JSON/YAML task export/import (machine format) | models, pyyaml |
-| `loader.py` | 138 | YAML todolist loader (deps, parent, gates, new fields) | service, gates, pyyaml |
+| `loader.py` | 191 | YAML todolist loader + template engine (variable substitution) | service, gates, pyyaml |
 | `tool_schemas.py` | 102 | Pydantic input schemas for all tools | pydantic |
 | `tools.py` | 160 | `TOOL_DEFINITIONS` registry + `SYSTEM_PROMPT` | tool_schemas |
 | `reaper.py` | 106 | `HeartbeatReaper` | db, models |

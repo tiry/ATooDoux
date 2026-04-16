@@ -202,7 +202,9 @@ The system supports two distinct YAML/JSON formats for different use cases.
 
 ### Todolist format (planning)
 
-Human-authored format for defining task lists. Loaded via `load_todolist_yaml()` / `load_todolist_file()`.
+Human-authored format for defining task lists. Loaded via `load_todolist_yaml()` / `load_todolist_file()`. Supports parameterized templates with `{variable}` placeholders.
+
+#### Static todolist (no variables)
 
 ```yaml
 list_id: "backend-api"
@@ -231,6 +233,33 @@ tasks:
 - Supports `type`, `priority`, `labels`, and `gate` definitions
 - The loader calls `service.create_task()` for each entry, resolving titles to UUIDs
 - Gate definitions require passing a `gate_service` to the loader
+
+#### Parameterized template
+
+Templates declare expected variables and use `{variable}` placeholders in any string value. Pass a `context` dict when loading:
+
+```yaml
+variables:
+  - user_id
+  - user_name
+
+list_id: "onboarding-{user_id}"
+tasks:
+  - title: "Gather info for {user_name}"
+    input_data:
+      user_id: "{user_id}"
+      user_name: "{user_name}"
+  - title: "Compute score for {user_name}"
+    dependencies:
+      - "Gather info for {user_name}"
+```
+
+**Template rules**:
+- `variables` key is optional. If present, all listed variables must be in `context`.
+- `context` can be passed even without `variables` (no validation, best-effort substitution).
+- Substitution is recursive: works in dicts, lists, and nested structures.
+- Non-string values (int, bool, None) are preserved as-is.
+- The same template can be instantiated multiple times with different `context` values.
 
 Source: `src/agenttoodoux/loader.py`
 

@@ -50,7 +50,8 @@ toodoux/
 │   │   ├── todolist_backend.yaml   # Static test data: backend project
 │   │   ├── todolist_frontend.yaml  # Static test data: frontend project
 │   │   ├── todolist_nested.yaml    # Static test data: 3-level nesting
-│   │   └── todolist_gated.yaml     # Static test data: gated workflow
+│   │   ├── todolist_gated.yaml     # Static test data: gated workflow
+│   │   └── todolist_onboarding.yaml # Template: parameterized onboarding
 │   ├── test_models.py               # Model and metadata tests
 │   ├── test_db.py                   # Database layer tests
 │   ├── test_storage.py              # Storage provider + security tests
@@ -58,6 +59,7 @@ toodoux/
 │   ├── test_serialization.py        # JSON/YAML serialization tests
 │   ├── test_service.py              # TaskService integration tests
 │   ├── test_agent_workflow.py       # Full agent delegation + traceability
+│   ├── test_templates.py            # Parameterized template tests
 │   ├── test_gates.py                # Gate service tests
 │   ├── test_tools.py                # Tool definition validation tests
 │   ├── test_concurrency.py          # Multi-thread concurrency tests

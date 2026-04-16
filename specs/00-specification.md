@@ -90,7 +90,8 @@ class ExecutionMetadata(BaseModel):
 Two formats are supported for different use cases:
 
 **Todolist format** (human-friendly, for planning) -- via the `loader` module:
-* **`load_todolist_yaml`** / **`load_todolist_file`**: Load YAML files where dependencies, parent, and discovered_from reference tasks by title. Supports `type`, `priority`, `labels`, and `gate` definitions. Accepts an optional `gate_service` for creating gates.
+* **`load_todolist_yaml`** / **`load_todolist_file`**: Load YAML files where dependencies, parent, and discovered_from reference tasks by title. Supports `type`, `priority`, `labels`, and `gate` definitions. Accepts an optional `gate_service` for creating gates and an optional `context` dict for template variable substitution.
+* **Template variables**: YAML files can declare a `variables` list. All string values containing `{variable}` placeholders are substituted with values from the `context` dict. This enables reusable workflow templates (e.g., onboarding, deploy pipelines) that are instantiated per user/project.
 
 **Export format** (machine, for backup/migration) -- via the `serialization` module:
 * **`Task.to_dict()`** / **`Task.from_dict()`**: Convert individual tasks to/from plain dictionaries with ISO 8601 datetime strings and string enum values.

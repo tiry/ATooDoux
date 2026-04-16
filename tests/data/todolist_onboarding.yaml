@@ -1,0 +1,51 @@
+# Onboarding workflow template
+# Variables are substituted at load time via the context parameter
+variables:
+  - user_id
+  - user_name
+  - user_email
+
+list_id: "onboarding-{user_id}"
+tasks:
+  - title: "Gather info for {user_name}"
+    type: "task"
+    priority: 1
+    labels: ["onboarding", "intake"]
+    input_data:
+      user_id: "{user_id}"
+      user_name: "{user_name}"
+      user_email: "{user_email}"
+      action: "collect_profile"
+
+  - title: "Validate identity for {user_name}"
+    type: "task"
+    priority: 1
+    labels: ["onboarding", "security"]
+    dependencies:
+      - "Gather info for {user_name}"
+    input_data:
+      user_id: "{user_id}"
+      action: "kyc_check"
+
+  - title: "Compute score for {user_name}"
+    type: "task"
+    priority: 2
+    labels: ["onboarding", "scoring"]
+    dependencies:
+      - "Gather info for {user_name}"
+      - "Validate identity for {user_name}"
+    input_data:
+      user_id: "{user_id}"
+      action: "risk_scoring"
+
+  - title: "Give feedback to {user_name}"
+    type: "task"
+    priority: 2
+    labels: ["onboarding", "feedback"]
+    dependencies:
+      - "Compute score for {user_name}"
+    input_data:
+      user_id: "{user_id}"
+      user_name: "{user_name}"
+      user_email: "{user_email}"
+      action: "send_welcome_email"

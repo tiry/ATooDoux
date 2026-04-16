@@ -447,6 +447,65 @@ for t in tasks:
     print(f"{t.title} [{t.status.value}] deps={t.dependencies}")
 ```
 
+## Create Todolist from Template
+
+Templates use `{variable}` placeholders that are substituted at load time via a `context` dict. This enables reusable workflow definitions.
+
+```python
+from agenttoodoux import load_todolist_file, create_service, ExecutionMetadata, Settings
+
+settings = Settings(database_url="sqlite:///:memory:", storage_root="/tmp/atd_tpl/")
+service = create_service(settings)
+meta = ExecutionMetadata(agent_id="orchestrator")
+
+# Instantiate the onboarding template for a specific user
+titles = load_todolist_file(
+    service, meta,
+    "tests/data/todolist_onboarding.yaml",
+    context={
+        "user_id": "u-789",
+        "user_name": "Jane Smith",
+        "user_email": "jane@example.com",
+    },
+)
+print(titles)
+# {"Gather info for Jane Smith": "uuid-1", "Validate identity for Jane Smith": "uuid-2", ...}
+
+# Each user gets their own isolated list
+tasks = service.list_tasks("onboarding-u-789")
+for t in tasks:
+    print(f"  {t.title} [P{t.priority}] input={t.input_data}")
+
+# Reuse the same template for another user
+titles_b = load_todolist_file(
+    service, meta,
+    "tests/data/todolist_onboarding.yaml",
+    context={"user_id": "u-456", "user_name": "Bob", "user_email": "bob@example.com"},
+)
+# Creates a separate "onboarding-u-456" list with Bob's data
+```
+
+### Writing a template
+
+```yaml
+# templates/onboarding.yaml
+variables:        # Declares expected variables (validated at load time)
+  - user_id
+  - user_name
+
+list_id: "onboarding-{user_id}"
+tasks:
+  - title: "Gather info for {user_name}"
+    type: "task"
+    priority: 1
+    input_data:
+      user_id: "{user_id}"
+      user_name: "{user_name}"
+  - title: "Score {user_name}"
+    dependencies:
+      - "Gather info for {user_name}"
+```
+
 ## Import and Export Tasks (Machine Format)
 
 Tasks can be exported to JSON or YAML for backup, migration, or inter-system exchange.
