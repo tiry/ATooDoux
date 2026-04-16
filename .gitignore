@@ -27,6 +27,11 @@ venv/
 # ruff
 .ruff_cache/
 
+# Coverage
+.coverage
+htmlcov/
+coverage.xml
+
 # OS
 .DS_Store
 Thumbs.db

@@ -2,6 +2,9 @@
 
 ![AgentTooDoux](doc/AgentTooDoux.png)
 
+![CI](https://github.com/tiry/ATooDoux/actions/workflows/ci.yml/badge.svg)
+![Coverage](https://raw.githubusercontent.com/tiry/ATooDoux/badges/.github/coverage.svg)
+
 Structured coordination layer for autonomous multi-agent task management. Enables agents to create, claim, and execute tasks across shared lists with artifact tracking and handover support.
 
 ## Project Structure
