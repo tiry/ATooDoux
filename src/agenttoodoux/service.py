@@ -42,11 +42,21 @@ class TaskService(TaskQueries):
         parent_id: str | None = None,
         dependencies: list[str] | None = None,
     ) -> Task:
-        """Create a new task and its directory structure."""
+        """Create a new task and its directory structure.
+
+        Raises:
+            TaskNotFoundError: If parent_id is given but does not exist.
+        """
         task_id = str(uuid.uuid4())
         rel_path = f"{list_id}/{task_id}/"
 
         with self.db.get_session() as session:
+            # Validate parent exists if provided
+            if parent_id is not None:
+                parent = session.get(Task, parent_id)
+                if parent is None:
+                    raise TaskNotFoundError(f"Parent task not found: {parent_id}")
+
             task = Task(
                 task_id=task_id,
                 list_id=list_id,

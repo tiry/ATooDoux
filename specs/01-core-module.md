@@ -43,6 +43,7 @@ Initial implementation of the AgentTooDoux task management module, covering:
 - `conftest.py` - Shared fixtures (in-memory DB, temp storage, service)
 - `data/todolist_backend.yaml` - Static test data: backend API project (5 tasks)
 - `data/todolist_frontend.yaml` - Static test data: frontend UI project (5 tasks)
+- `data/todolist_nested.yaml` - Static test data: 3-level nested hierarchy (8 tasks)
 - `test_models.py` - Model defaults, enums, JSON serialization, to_dict/from_dict
 - `test_db.py` - Engine creation, sessions, WAL mode
 - `test_storage.py` - Local storage CRUD + path traversal security

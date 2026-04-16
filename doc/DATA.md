@@ -29,6 +29,30 @@ The central data model. Stored in the `tasks` SQL table.
 
 Source: `src/agenttoodoux/models.py`
 
+## Subtasking
+
+Tasks support multi-level nesting via `parent_id`. A task with a `parent_id` is a subtask of the referenced parent.
+
+**Semantics**:
+- **Validation**: `create_task()` verifies the parent task exists. Raises `TaskNotFoundError` if not.
+- **Depth**: No limit -- tasks can be nested arbitrarily deep (parent -> child -> grandchild -> ...).
+- **Independence**: `parent_id` and `dependencies` are orthogonal. A task can have both a parent (hierarchy) and dependencies (execution order).
+- **Querying**: `list_subtasks(parent_id)` returns direct children only (not grandchildren). Supports optional status filter.
+- **No cascade**: Completing or failing a parent does not affect children. Children must be managed independently.
+- **Loader support**: The todolist YAML format supports a `parent` key referencing another task by title.
+
+**Example hierarchy**:
+```
+Epic (parent_id=None)
+  +-- Feature A (parent_id=Epic)
+  |     +-- Task A1 (parent_id=Feature A)
+  |     +-- Task A2 (parent_id=Feature A, depends on A1)
+  +-- Feature B (parent_id=Epic)
+        +-- Task B1 (parent_id=Feature B)
+```
+
+Source: `src/agenttoodoux/service.py`, `src/agenttoodoux/queries.py`
+
 ## TaskStatus
 
 Enum (`StrEnum`) representing the lifecycle states of a task.

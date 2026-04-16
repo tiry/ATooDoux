@@ -1,0 +1,61 @@
+# Nested task hierarchy test data (3 levels deep)
+# Uses both parent references and dependencies
+list_id: "platform-build"
+tasks:
+  # --- Level 0: Top-level epic ---
+  - title: "Build authentication system"
+    input_data:
+      type: "epic"
+      priority: "high"
+
+  # --- Level 1: Features (children of epic) ---
+  - title: "User registration flow"
+    parent: "Build authentication system"
+    input_data:
+      type: "feature"
+      scope: "signup form, email verification"
+
+  - title: "Login and session management"
+    parent: "Build authentication system"
+    input_data:
+      type: "feature"
+      scope: "login form, JWT tokens, session store"
+
+  # --- Level 2: Implementation tasks (grandchildren of epic) ---
+  - title: "Create signup form component"
+    parent: "User registration flow"
+    input_data:
+      type: "task"
+      framework: "react"
+
+  - title: "Implement email verification API"
+    parent: "User registration flow"
+    dependencies:
+      - "Create signup form component"
+    input_data:
+      type: "task"
+      endpoint: "/api/verify-email"
+
+  - title: "Build login form component"
+    parent: "Login and session management"
+    input_data:
+      type: "task"
+      framework: "react"
+
+  - title: "Implement JWT token service"
+    parent: "Login and session management"
+    dependencies:
+      - "Build login form component"
+    input_data:
+      type: "task"
+      strategy: "RS256"
+
+  # --- Level 2: Cross-cutting task depending on both branches ---
+  - title: "Write auth integration tests"
+    parent: "Build authentication system"
+    dependencies:
+      - "Implement email verification API"
+      - "Implement JWT token service"
+    input_data:
+      type: "task"
+      coverage_target: "85%"

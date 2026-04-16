@@ -63,11 +63,11 @@ __init__.py        Public API re-exports + create_service() factory
 | `storage/__init__.py` | 8 | `StorageProvider` re-export | storage/base |
 | `storage/local.py` | 88 | Local filesystem provider | storage/base |
 | `manifest.py` | 106 | `Manifest`, `ArtifactEntry`, checksums | pydantic, storage |
-| `queries.py` | 132 | Read-only queries + `_snapshot_task` | db, models, manifest |
+| `queries.py` | 159 | Read-only queries + `_snapshot_task` + `list_subtasks` | db, models, manifest |
 | `claiming.py` | 113 | Atomic claim operations | models, queries, errors |
-| `service.py` | 190 | `TaskService` (full lifecycle) | queries, claiming, manifest |
+| `service.py` | 200 | `TaskService` (full lifecycle) | queries, claiming, manifest |
 | `serialization.py` | 110 | JSON/YAML task export/import (machine format) | models, pyyaml |
-| `loader.py` | 104 | YAML todolist loader (human-friendly, title-based deps) | service, pyyaml |
+| `loader.py` | 118 | YAML todolist loader (human-friendly, title-based deps + parent) | service, pyyaml |
 | `reaper.py` | 106 | `HeartbeatReaper` | db, models |
 | `__init__.py` | 92 | Public API + `create_service()` | all modules |
 

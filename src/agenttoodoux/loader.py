@@ -1,11 +1,12 @@
 """Todolist loader for AgentTooDoux.
 
 Loads human-authored todolist YAML files and creates tasks via
-the TaskService, resolving title-based dependencies to real task IDs.
+the TaskService, resolving title-based dependencies and parent
+references to real task IDs.
 
 This handles the "planning" format where tasks reference dependencies
-by title rather than UUID, as opposed to the "export" format in
-serialization.py which uses fully-specified task dicts with real IDs.
+and parents by title rather than UUID, as opposed to the "export"
+format in serialization.py which uses fully-specified task dicts.
 """
 
 from pathlib import Path
@@ -23,19 +24,20 @@ def load_todolist_yaml(
 ) -> dict[str, str]:
     """Load a todolist from a YAML string and create tasks.
 
-    The YAML format is human-friendly, with dependencies declared
-    by task title rather than UUID::
+    The YAML format is human-friendly, with dependencies and parent
+    declared by task title rather than UUID::
 
         list_id: "my-project"
         tasks:
-          - title: "First task"
+          - title: "Parent task"
             input_data: {key: "value"}
-          - title: "Second task"
+          - title: "Child task"
+            parent: "Parent task"
             dependencies:
-              - "First task"
+              - "Parent task"
 
-    Tasks must be listed in topological order (dependencies before
-    dependents). Titles must be unique within a todolist.
+    Tasks must be listed in topological order (dependencies and parents
+    before their dependents/children). Titles must be unique.
 
     Args:
         service: TaskService to create tasks in.
@@ -46,7 +48,7 @@ def load_todolist_yaml(
         Mapping of task title to generated task_id.
 
     Raises:
-        KeyError: If a dependency references a title not yet created.
+        KeyError: If a dependency or parent references a title not yet created.
         yaml.YAMLError: If the YAML is malformed.
     """
     parsed = yaml.safe_load(data)
@@ -80,7 +82,10 @@ def _create_tasks(
     meta: ExecutionMetadata,
     yaml_data: dict,
 ) -> dict[str, str]:
-    """Create tasks from parsed YAML, resolving title-based dependencies.
+    """Create tasks from parsed YAML, resolving title-based references.
+
+    Resolves both ``dependencies`` (list of titles) and ``parent``
+    (single title) to real task UUIDs.
 
     Args:
         service: TaskService to create tasks in.
@@ -97,11 +102,15 @@ def _create_tasks(
         dep_titles = task_def.get("dependencies", [])
         dep_ids = [title_to_id[t] for t in dep_titles]
 
+        parent_title = task_def.get("parent")
+        parent_id = title_to_id[parent_title] if parent_title else None
+
         task = service.create_task(
             meta,
             list_id=list_id,
             title=task_def["title"],
             input_data=task_def.get("input_data"),
+            parent_id=parent_id,
             dependencies=dep_ids if dep_ids else None,
         )
         title_to_id[task_def["title"]] = task.task_id

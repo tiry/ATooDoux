@@ -92,6 +92,54 @@ class TestCreateTask:
         )
         assert child.parent_id == parent.task_id
 
+    def test_create_subtask_invalid_parent_raises(self, service, meta) -> None:
+        """Creating a subtask with a nonexistent parent raises error."""
+        from agenttoodoux.errors import TaskNotFoundError
+
+        with pytest.raises(TaskNotFoundError, match="Parent task not found"):
+            service.create_task(
+                meta,
+                list_id="list-1",
+                title="Orphan",
+                parent_id="nonexistent-parent",
+            )
+
+    def test_create_subtask_multi_level(self, service, meta) -> None:
+        """Tasks can be nested three levels deep (grandchild)."""
+        grandparent = service.create_task(meta, list_id="list-1", title="L0")
+        parent = service.create_task(
+            meta,
+            list_id="list-1",
+            title="L1",
+            parent_id=grandparent.task_id,
+        )
+        child = service.create_task(
+            meta,
+            list_id="list-1",
+            title="L2",
+            parent_id=parent.task_id,
+        )
+
+        assert grandparent.parent_id is None
+        assert parent.parent_id == grandparent.task_id
+        assert child.parent_id == parent.task_id
+
+    def test_create_subtask_with_dependencies(self, service, meta) -> None:
+        """A task can have both a parent and dependencies."""
+        parent = service.create_task(meta, list_id="list-1", title="Parent")
+        dep = service.create_task(meta, list_id="list-1", title="Dependency")
+        child = service.create_task(
+            meta,
+            list_id="list-1",
+            title="Child",
+            parent_id=parent.task_id,
+            dependencies=[dep.task_id],
+        )
+
+        assert child.parent_id == parent.task_id
+        assert child.dependencies == [dep.task_id]
+        assert child.status == TaskStatus.BLOCKED
+
 
 class TestClaimTask:
     """Tests for task claiming."""
@@ -367,3 +415,85 @@ class TestListTasks:
         claimed = service.list_tasks("list-1", status=TaskStatus.CLAIMED)
         assert len(claimed) == 1
         assert claimed[0].task_id == t1.task_id
+
+
+class TestListSubtasks:
+    """Tests for subtask listing."""
+
+    def test_list_direct_children(self, service, meta) -> None:
+        """list_subtasks returns direct children of a parent."""
+        parent = service.create_task(meta, list_id="list-1", title="Parent")
+        c1 = service.create_task(
+            meta,
+            list_id="list-1",
+            title="Child 1",
+            parent_id=parent.task_id,
+        )
+        c2 = service.create_task(
+            meta,
+            list_id="list-1",
+            title="Child 2",
+            parent_id=parent.task_id,
+        )
+        # A non-child task in the same list
+        service.create_task(meta, list_id="list-1", title="Unrelated")
+
+        subtasks = service.list_subtasks(parent.task_id)
+        assert len(subtasks) == 2
+        subtask_ids = {t.task_id for t in subtasks}
+        assert subtask_ids == {c1.task_id, c2.task_id}
+
+    def test_list_subtasks_empty(self, service, meta) -> None:
+        """A task with no children returns an empty list."""
+        parent = service.create_task(meta, list_id="list-1", title="Leaf")
+        subtasks = service.list_subtasks(parent.task_id)
+        assert subtasks == []
+
+    def test_list_subtasks_nonexistent_parent_raises(self, service, meta) -> None:
+        """list_subtasks raises error for a nonexistent parent."""
+        from agenttoodoux.errors import TaskNotFoundError
+
+        with pytest.raises(TaskNotFoundError, match="Parent task not found"):
+            service.list_subtasks("nonexistent")
+
+    def test_list_subtasks_does_not_include_grandchildren(self, service, meta) -> None:
+        """list_subtasks returns only direct children, not grandchildren."""
+        gp = service.create_task(meta, list_id="list-1", title="Grandparent")
+        parent = service.create_task(
+            meta,
+            list_id="list-1",
+            title="Parent",
+            parent_id=gp.task_id,
+        )
+        service.create_task(
+            meta,
+            list_id="list-1",
+            title="Grandchild",
+            parent_id=parent.task_id,
+        )
+
+        subtasks = service.list_subtasks(gp.task_id)
+        assert len(subtasks) == 1
+        assert subtasks[0].title == "Parent"
+
+    def test_list_subtasks_filtered_by_status(self, service, meta) -> None:
+        """list_subtasks can filter children by status."""
+        parent = service.create_task(meta, list_id="list-1", title="Parent")
+        c1 = service.create_task(
+            meta,
+            list_id="list-1",
+            title="C1",
+            parent_id=parent.task_id,
+        )
+        service.create_task(
+            meta,
+            list_id="list-1",
+            title="C2",
+            parent_id=parent.task_id,
+        )
+
+        service.claim_task(meta, task_id=c1.task_id)
+
+        claimed = service.list_subtasks(parent.task_id, status=TaskStatus.CLAIMED)
+        assert len(claimed) == 1
+        assert claimed[0].task_id == c1.task_id

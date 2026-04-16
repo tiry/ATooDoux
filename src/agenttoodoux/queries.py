@@ -98,6 +98,33 @@ class TaskQueries:
             tasks = query.order_by(Task.created_at).all()
             return [_snapshot_task(t) for t in tasks]
 
+    def list_subtasks(
+        self,
+        parent_id: str,
+        status: TaskStatus | None = None,
+    ) -> list[Task]:
+        """List direct children of a parent task.
+
+        Args:
+            parent_id: The UUID of the parent task.
+            status: Optional status filter.
+
+        Returns:
+            List of Task objects whose parent_id matches.
+
+        Raises:
+            TaskNotFoundError: If the parent task does not exist.
+        """
+        with self.db.get_session() as session:
+            parent = session.get(Task, parent_id)
+            if parent is None:
+                raise TaskNotFoundError(f"Parent task not found: {parent_id}")
+            query = session.query(Task).filter(Task.parent_id == parent_id)
+            if status is not None:
+                query = query.filter(Task.status == status)
+            tasks = query.order_by(Task.created_at).all()
+            return [_snapshot_task(t) for t in tasks]
+
 
 def _snapshot_task(task: Task) -> Task:
     """Create a detached copy of a task for use outside a session.

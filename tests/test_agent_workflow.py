@@ -202,3 +202,109 @@ class TestAgentWorkflow:
             assert loaded.claimed_by == orig.claimed_by
             assert loaded.input_data == orig.input_data
             assert loaded.dependencies == orig.dependencies
+
+    def test_nested_task_hierarchy(self, workflow_service) -> None:
+        """Multi-level nested tasks are created, completed by sub-agents,
+        and the parent chain is fully traceable."""
+        svc = workflow_service
+        lead = ExecutionMetadata(agent_id="lead-agent")
+
+        # Load the 3-level nested todolist
+        titles = load_todolist_file(svc, lead, str(DATA_DIR / "todolist_nested.yaml"))
+
+        all_tasks = svc.list_tasks("platform-build")
+        assert len(all_tasks) == 8
+
+        # --- Verify parent hierarchy ---
+        epic = svc.get_task(titles["Build authentication system"])
+        assert epic.parent_id is None
+
+        # Level 1: features are children of epic
+        reg_flow = svc.get_task(titles["User registration flow"])
+        login_flow = svc.get_task(titles["Login and session management"])
+        assert reg_flow.parent_id == epic.task_id
+        assert login_flow.parent_id == epic.task_id
+
+        # Level 2: tasks are grandchildren of epic
+        signup_form = svc.get_task(titles["Create signup form component"])
+        assert signup_form.parent_id == reg_flow.task_id
+
+        email_api = svc.get_task(titles["Implement email verification API"])
+        assert email_api.parent_id == reg_flow.task_id
+
+        login_form = svc.get_task(titles["Build login form component"])
+        assert login_form.parent_id == login_flow.task_id
+
+        jwt_svc = svc.get_task(titles["Implement JWT token service"])
+        assert jwt_svc.parent_id == login_flow.task_id
+
+        # Cross-cutting task: child of epic, depends on both branches
+        auth_tests = svc.get_task(titles["Write auth integration tests"])
+        assert auth_tests.parent_id == epic.task_id
+        assert set(auth_tests.dependencies) == {email_api.task_id, jwt_svc.task_id}
+
+        # --- Verify list_subtasks at each level ---
+        epic_children = svc.list_subtasks(epic.task_id)
+        epic_child_titles = {t.title for t in epic_children}
+        assert epic_child_titles == {
+            "User registration flow",
+            "Login and session management",
+            "Write auth integration tests",
+        }
+
+        reg_children = svc.list_subtasks(reg_flow.task_id)
+        assert len(reg_children) == 2
+
+        login_children = svc.list_subtasks(login_flow.task_id)
+        assert len(login_children) == 2
+
+        # Leaf tasks have no children
+        assert svc.list_subtasks(signup_form.task_id) == []
+
+        # --- Complete all tasks in dependency order ---
+        agent_map = {
+            "Build authentication system": "architect",
+            "User registration flow": "backend-lead",
+            "Login and session management": "backend-lead",
+            "Create signup form component": "frontend-dev",
+            "Implement email verification API": "backend-dev",
+            "Build login form component": "frontend-dev",
+            "Implement JWT token service": "backend-dev",
+            "Write auth integration tests": "qa-agent",
+        }
+
+        completion_order = [
+            "Build authentication system",
+            "User registration flow",
+            "Login and session management",
+            "Create signup form component",
+            "Build login form component",
+            "Implement email verification API",
+            "Implement JWT token service",
+            "Write auth integration tests",
+        ]
+
+        for title in completion_order:
+            _agent_work_on_task(
+                svc,
+                agent_map[title],
+                titles[title],
+                f'{{"completed_by": "{agent_map[title]}"}}'.encode(),
+            )
+
+        # --- Traceability: all completed, parent chain intact ---
+        for task in svc.list_tasks("platform-build"):
+            assert task.status == TaskStatus.COMPLETED
+            assert task.claimed_by == agent_map[task.title]
+
+            manifest = read_manifest(svc.storage, task.rel_path)
+            assert manifest.agent_id == agent_map[task.title]
+
+        # Parent chain survives export/import
+        all_tasks = svc.list_tasks("platform-build")
+        exported = export_tasks_json(all_tasks)
+        reimported = import_tasks_json(exported)
+
+        for orig, loaded in zip(all_tasks, reimported):
+            assert loaded.parent_id == orig.parent_id
+            assert loaded.claimed_by == orig.claimed_by

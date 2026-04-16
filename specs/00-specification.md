@@ -70,7 +70,7 @@ class ExecutionMetadata(BaseModel):
 
 ### 4.2 Primary Tool Methods
 
-* **`create_task`**: Initializes a task record and its corresponding directory structure. Tasks with dependencies start in `blocked` status.
+* **`create_task`**: Initializes a task record and its corresponding directory structure. Tasks with dependencies start in `blocked` status. If `parent_id` is provided, validates the parent task exists.
 * **`claim_task`**: Atomically finds and locks an actionable task (dependencies met) for the requesting agent. Supports claim by specific ID or next-in-list.
 * **`heartbeat`**: Updates the heartbeat timestamp for a claimed task. Validates agent ownership.
 * **`complete_task`**: Validates output existence, computes checksums, writes the manifest, updates status to `completed`, and unblocks dependent tasks.
@@ -78,6 +78,7 @@ class ExecutionMetadata(BaseModel):
 * **`get_task`**: Retrieves a single task by ID.
 * **`get_task_artifacts`**: Returns resolved paths for a completed task's output files.
 * **`list_tasks`**: Lists tasks in a given list, optionally filtered by status.
+* **`list_subtasks`**: Lists direct children of a parent task, optionally filtered by status.
 
 ### 4.3 Serialization
 

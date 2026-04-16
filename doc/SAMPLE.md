@@ -165,23 +165,47 @@ print(f"publish: {publish_refreshed.status.value}")  # blocked
 
 ## Subtasks
 
-Tasks can reference a parent task for hierarchical organization.
+Tasks support multi-level nesting via `parent_id`. The parent must exist before creating a child.
 
 ```python
 meta = ExecutionMetadata(agent_id="planner")
 
-parent = service.create_task(meta, list_id="project", title="Build authentication")
-sub1 = service.create_task(
-    meta, list_id="project", title="Implement login endpoint",
-    parent_id=parent.task_id,
+# Level 0: Epic
+epic = service.create_task(meta, list_id="project", title="Build authentication")
+
+# Level 1: Features (children of epic)
+feature_a = service.create_task(
+    meta, list_id="project", title="User registration",
+    parent_id=epic.task_id,
 )
-sub2 = service.create_task(
-    meta, list_id="project", title="Implement logout endpoint",
-    parent_id=parent.task_id,
+feature_b = service.create_task(
+    meta, list_id="project", title="Login flow",
+    parent_id=epic.task_id,
 )
 
-print(f"Sub1 parent: {sub1.parent_id == parent.task_id}")  # True
-print(f"Sub2 parent: {sub2.parent_id == parent.task_id}")  # True
+# Level 2: Tasks (grandchildren of epic)
+task_a1 = service.create_task(
+    meta, list_id="project", title="Build signup form",
+    parent_id=feature_a.task_id,
+)
+task_a2 = service.create_task(
+    meta, list_id="project", title="Email verification API",
+    parent_id=feature_a.task_id,
+    dependencies=[task_a1.task_id],  # parent + dependency combined
+)
+
+# Query direct children
+children = service.list_subtasks(epic.task_id)
+print([t.title for t in children])
+# ["User registration", "Login flow"]
+
+# Grandchildren are NOT included -- only direct children
+grandchildren = service.list_subtasks(feature_a.task_id)
+print([t.title for t in grandchildren])
+# ["Build signup form", "Email verification API"]
+
+# Filter subtasks by status
+pending = service.list_subtasks(epic.task_id, status=TaskStatus.PENDING)
 ```
 
 ## Heartbeat Reaper
@@ -269,16 +293,18 @@ settings = Settings(database_url="sqlite:///:memory:", storage_root="/tmp/atd_lo
 service = create_service(settings)
 meta = ExecutionMetadata(agent_id="planner")
 
-# Load from a YAML string
+# Load from a YAML string (supports parent and dependencies by title)
 yaml_content = """
 list_id: "my-project"
 tasks:
   - title: "Research"
     input_data: {topic: "concurrency"}
   - title: "Implement"
+    parent: "Research"
     dependencies:
       - "Research"
   - title: "Test"
+    parent: "Implement"
     dependencies:
       - "Implement"
 """
