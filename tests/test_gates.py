@@ -212,3 +212,107 @@ class TestMultipleGates:
         assert len(gates) == 2
         types = {g.gate_type for g in gates}
         assert types == {GateType.HUMAN, GateType.TIMER}
+
+
+class TestGateWithDependencies:
+    """Tests for tasks that have both gates and dependencies."""
+
+    def test_gate_resolved_before_deps_goes_to_blocked(self, svc, meta) -> None:
+        """If gate resolves but deps are unmet, task goes BLOCKED not PENDING."""
+        task_svc, gate_svc = svc
+        dep = task_svc.create_task(meta, list_id="l", title="Dependency")
+        # Create task with dependency (starts BLOCKED)
+        task = task_svc.create_task(
+            meta,
+            list_id="l",
+            title="Gated+Blocked",
+            dependencies=[dep.task_id],
+        )
+        assert task.status == TaskStatus.BLOCKED
+
+        # Add gate (overrides to GATED)
+        gate = gate_svc.add_human_gate(task.task_id, approvers=["qa"])
+        assert task_svc.get_task(task.task_id).status == TaskStatus.GATED
+
+        # Approve gate -- deps still unmet, so task should go to BLOCKED
+        gate_svc.approve_gate("qa", gate.gate_id)
+        assert task_svc.get_task(task.task_id).status == TaskStatus.BLOCKED
+
+    def test_deps_complete_while_gated_stays_gated(self, svc, meta) -> None:
+        """If deps complete while task is GATED, it stays GATED until gate resolves."""
+        task_svc, gate_svc = svc
+        dep = task_svc.create_task(meta, list_id="l", title="Dep")
+        task = task_svc.create_task(
+            meta,
+            list_id="l",
+            title="Both",
+            dependencies=[dep.task_id],
+        )
+        gate = gate_svc.add_human_gate(task.task_id, approvers=["qa"])
+
+        # Complete dependency -- task stays GATED because gate is still pending
+        task_svc.claim_task(meta, task_id=dep.task_id)
+        task_svc.complete_task(meta, dep.task_id, [])
+        assert task_svc.get_task(task.task_id).status == TaskStatus.GATED
+
+        # Now approve gate -- deps are met + gate resolved -> PENDING
+        gate_svc.approve_gate("qa", gate.gate_id)
+        assert task_svc.get_task(task.task_id).status == TaskStatus.PENDING
+
+    def test_full_lifecycle_deps_then_gate(self, svc, meta) -> None:
+        """Full lifecycle: deps complete first, then gate resolves."""
+        task_svc, gate_svc = svc
+        dep = task_svc.create_task(meta, list_id="l", title="Step 1")
+        task = task_svc.create_task(
+            meta,
+            list_id="l",
+            title="Step 2",
+            dependencies=[dep.task_id],
+        )
+        gate = gate_svc.add_human_gate(task.task_id, approvers=["lead"])
+
+        # Complete dep
+        task_svc.claim_task(meta, task_id=dep.task_id)
+        task_svc.complete_task(meta, dep.task_id, [])
+
+        # Approve gate
+        gate_svc.approve_gate("lead", gate.gate_id)
+
+        # Task should now be claimable
+        claimed = task_svc.claim_task(meta, task_id=task.task_id)
+        assert claimed.status == TaskStatus.CLAIMED
+
+
+class TestParseDuration:
+    """Tests for YAML duration string parsing."""
+
+    def test_valid_durations(self) -> None:
+        """Valid duration strings parse correctly."""
+        from agenttoodoux.loader import _parse_duration
+
+        assert _parse_duration("30s") == 30
+        assert _parse_duration("5m") == 300
+        assert _parse_duration("2h") == 7200
+        assert _parse_duration("7d") == 604800
+        assert _parse_duration("0s") == 0
+
+    def test_empty_string_raises(self) -> None:
+        """Empty string raises ValueError."""
+        from agenttoodoux.loader import _parse_duration
+
+        with pytest.raises(ValueError, match="Invalid duration"):
+            _parse_duration("")
+
+    def test_negative_value_raises(self) -> None:
+        """Negative duration raises ValueError."""
+        from agenttoodoux.loader import _parse_duration
+
+        with pytest.raises(ValueError, match="non-negative"):
+            _parse_duration("-5m")
+
+    def test_no_unit_raises(self) -> None:
+        """Missing unit raises ValueError."""
+        from agenttoodoux.loader import _parse_duration
+
+        with pytest.raises(ValueError, match="Unknown duration unit"):
+            _parse_duration("30")

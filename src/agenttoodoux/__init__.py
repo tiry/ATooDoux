@@ -11,6 +11,7 @@ Usage::
 
 from agenttoodoux.config import Settings
 from agenttoodoux.errors import (
+    GateNotFoundError,
     InvalidStateError,
     OwnershipError,
     TaskNotFoundError,
@@ -37,6 +38,7 @@ __all__ = [
     "ArtifactEntry",
     "ExecutionMetadata",
     "Gate",
+    "GateNotFoundError",
     "GateService",
     "GateStatus",
     "GateType",

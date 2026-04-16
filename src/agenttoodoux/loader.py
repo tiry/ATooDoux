@@ -129,10 +129,21 @@ def _create_gate(gate_service: GateService, task_id: str, gate_def: dict) -> Non
 
 
 def _parse_duration(duration_str: str) -> int:
-    """Parse a duration string like '2h', '30m', '7d' to seconds."""
+    """Parse a duration string like '2h', '30m', '7d' to seconds.
+
+    Raises:
+        ValueError: If the string is empty, has no unit, negative, or unknown unit.
+    """
+    if not duration_str or len(duration_str) < 2:
+        raise ValueError(f"Invalid duration: '{duration_str}' (expected e.g. '2h', '30m')")
     unit = duration_str[-1]
-    value = int(duration_str[:-1])
     multipliers = {"s": 1, "m": 60, "h": 3600, "d": 86400}
     if unit not in multipliers:
-        raise ValueError(f"Unknown duration unit: {unit}")
+        raise ValueError(f"Unknown duration unit: '{unit}' in '{duration_str}'. Use s, m, h, or d.")
+    try:
+        value = int(duration_str[:-1])
+    except ValueError as e:
+        raise ValueError(f"Invalid duration value in '{duration_str}'") from e
+    if value < 0:
+        raise ValueError(f"Duration must be non-negative, got '{duration_str}'")
     return value * multipliers[unit]

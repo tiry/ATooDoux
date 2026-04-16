@@ -29,6 +29,10 @@ def sample_tasks() -> list[Task]:
                 rel_path=f"ser-list/task-{i:03d}/",
                 input_data={"index": i},
                 dependencies=[f"task-{i - 1:03d}"] if i > 0 else [],
+                priority=i,
+                task_type=["bug", "feature", "task"][i],
+                labels=[f"label-{i}", "common"],
+                discovered_from=f"task-{i - 1:03d}" if i > 0 else None,
             )
             session.add(t)
         session.flush()
@@ -52,6 +56,10 @@ class TestJsonSerialization:
             assert loaded.status == orig.status
             assert loaded.input_data == orig.input_data
             assert loaded.dependencies == orig.dependencies
+            assert loaded.priority == orig.priority
+            assert loaded.task_type == orig.task_type
+            assert loaded.labels == orig.labels
+            assert loaded.discovered_from == orig.discovered_from
 
     def test_json_empty_list(self) -> None:
         """Empty list exports to valid JSON and imports back."""

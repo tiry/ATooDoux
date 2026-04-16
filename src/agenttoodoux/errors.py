@@ -13,6 +13,10 @@ class TaskNotFoundError(TaskServiceError):
     """Raised when a task cannot be found by its ID."""
 
 
+class GateNotFoundError(TaskServiceError):
+    """Raised when a gate cannot be found by its ID."""
+
+
 class InvalidStateError(TaskServiceError):
     """Raised when a task operation is invalid for the current state."""
 

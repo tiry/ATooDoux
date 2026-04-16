@@ -46,8 +46,8 @@ toodoux/
 │   ├── data/
 │   │   ├── todolist_backend.yaml   # Static test data: backend project
 │   │   ├── todolist_frontend.yaml  # Static test data: frontend project
-│   │   └── todolist_nested.yaml    # Static test data: 3-level nesting
-│   │   └── todolist_gated.yaml    # Static test data: gated workflow
+│   │   ├── todolist_nested.yaml    # Static test data: 3-level nesting
+│   │   └── todolist_gated.yaml     # Static test data: gated workflow
 │   ├── test_models.py               # Model and metadata tests
 │   ├── test_db.py                   # Database layer tests
 │   ├── test_storage.py              # Storage provider + security tests

@@ -67,6 +67,13 @@ class TestAgentWorkflow:
         assert len(backend_tasks) == 5
         assert len(frontend_tasks) == 5
 
+        # Verify new fields loaded from YAML
+        schema_task = svc.get_task(backend_titles["Design database schema"])
+        assert schema_task.task_type == "task"
+        assert schema_task.priority == 1
+        assert "backend" in schema_task.labels
+        assert "database" in schema_task.labels
+
         # --- Backend delegation ---
         _agent_work_on_task(
             svc,

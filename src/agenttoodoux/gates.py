@@ -7,7 +7,12 @@ are met. Types: human (approval), timer (expiry), external (push).
 from datetime import UTC, datetime, timedelta
 
 from agenttoodoux.db import DBManager
-from agenttoodoux.errors import InvalidStateError, OwnershipError, TaskNotFoundError
+from agenttoodoux.errors import (
+    GateNotFoundError,
+    InvalidStateError,
+    OwnershipError,
+    TaskNotFoundError,
+)
 from agenttoodoux.models import Gate, GateStatus, GateType, Task, TaskStatus
 
 
@@ -32,11 +37,7 @@ class GateService:
         return self._add_gate(task_id=task_id, gate_type=GateType.TIMER, expires_at=expires_at)
 
     def add_external_gate(
-        self,
-        task_id: str,
-        external_type: str,
-        external_ref: str,
-        expected_status: str = "success",
+        self, task_id: str, external_type: str, external_ref: str, expected_status: str = "success"
     ) -> Gate:
         """Add an external gate (CI, PR, etc.). Sets task to GATED."""
         return self._add_gate(
@@ -48,7 +49,8 @@ class GateService:
         )
 
     def approve_gate(self, approver_id: str, gate_id: str) -> Gate:
-        """Approve a human gate. Unblocks task if conditions are met."""
+        """Approve a human gate. Idempotent for duplicate approvals on
+        a pending gate. Raises InvalidStateError if already resolved."""
         with self.db.get_session() as session:
             gate = self._get_gate(session, gate_id)
             if gate.gate_type != GateType.HUMAN:
@@ -77,7 +79,7 @@ class GateService:
             return self._snapshot_gate(gate)
 
     def resolve_external_gate(self, gate_id: str, status: str) -> Gate:
-        """Resolve an external gate by pushing a status update."""
+        """Resolve an external gate by pushing a status. Unblocks if match."""
         with self.db.get_session() as session:
             gate = self._get_gate(session, gate_id)
             if gate.gate_type != GateType.EXTERNAL:
@@ -105,10 +107,7 @@ class GateService:
             return self._snapshot_gate(gate)
 
     def check_gates(self) -> list[str]:
-        """Poll timer gates and resolve any that have expired.
-
-        Returns list of task IDs that were unblocked.
-        """
+        """Poll timer gates; resolve expired ones. Returns unblocked task IDs."""
         now = datetime.now(UTC)
         unblocked: list[str] = []
         with self.db.get_session() as session:
@@ -141,13 +140,11 @@ class GateService:
             return [self._snapshot_gate(g) for g in gates]
 
     def _add_gate(self, task_id: str, gate_type: GateType, **kwargs) -> Gate:
-        """Internal: create a gate and set the task to GATED."""
         with self.db.get_session() as session:
             task = session.get(Task, task_id)
             if task is None:
                 raise TaskNotFoundError(f"Task not found: {task_id}")
             task.status = TaskStatus.GATED
-
             gate = Gate(task_id=task_id, gate_type=gate_type, **kwargs)
             session.add(gate)
             session.flush()
@@ -157,44 +154,34 @@ class GateService:
     def _get_gate(session, gate_id: str) -> Gate:
         gate = session.get(Gate, gate_id)
         if gate is None:
-            raise TaskNotFoundError(f"Gate not found: {gate_id}")
+            raise GateNotFoundError(f"Gate not found: {gate_id}")
         return gate
 
     @staticmethod
     def _maybe_ungate_task(session, task_id: str) -> bool:
-        """If all gates on a task are resolved, move task to PENDING."""
+        """If all gates resolved: check deps, set PENDING or BLOCKED."""
         pending_gates = (
             session.query(Gate)
             .filter(Gate.task_id == task_id, Gate.status == GateStatus.PENDING)
             .count()
         )
-        if pending_gates == 0:
-            task = session.get(Task, task_id)
-            if task and task.status == TaskStatus.GATED:
-                task.status = TaskStatus.PENDING
-                return True
-        return False
+        if pending_gates > 0:
+            return False
+        task = session.get(Task, task_id)
+        if not task or task.status != TaskStatus.GATED:
+            return False
+        deps = task.dependencies or []
+        if deps:
+            from agenttoodoux.helpers import _all_deps_completed
+
+            if not _all_deps_completed(session, deps):
+                task.status = TaskStatus.BLOCKED
+                return False
+        task.status = TaskStatus.PENDING
+        return True
 
     @staticmethod
     def _snapshot_gate(gate: Gate) -> Gate:
-        from sqlalchemy.orm import make_transient
+        from agenttoodoux.helpers import snapshot_gate
 
-        fields = [
-            "gate_id",
-            "task_id",
-            "gate_type",
-            "status",
-            "approvers",
-            "require_all",
-            "approved_by",
-            "expires_at",
-            "external_type",
-            "external_ref",
-            "external_status",
-            "reason",
-            "created_at",
-            "resolved_at",
-        ]
-        snapshot = Gate(**{f: getattr(gate, f) for f in fields})
-        make_transient(snapshot)
-        return snapshot
+        return snapshot_gate(gate)

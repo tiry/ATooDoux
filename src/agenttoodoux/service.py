@@ -8,7 +8,7 @@ import uuid
 from datetime import UTC, datetime
 
 from agenttoodoux.claiming import claim_task
-from agenttoodoux.errors import TaskNotFoundError
+from agenttoodoux.errors import OwnershipError, TaskNotFoundError
 from agenttoodoux.helpers import unblock_dependents, validate_ownership
 from agenttoodoux.manifest import (
     ArtifactEntry,
@@ -99,8 +99,6 @@ class TaskService(TaskQueries):
             task = session.get(Task, task_id)
             if task is None:
                 raise TaskNotFoundError(f"Task not found: {task_id}")
-            from agenttoodoux.errors import OwnershipError
-
             if task.claimed_by != meta.agent_id:
                 raise OwnershipError(f"Agent {meta.agent_id} does not own task {task_id}")
             task.heartbeat = datetime.now(UTC)

@@ -7,7 +7,7 @@ and GateService.
 from sqlalchemy.orm import Session
 
 from agenttoodoux.errors import InvalidStateError, OwnershipError, TaskNotFoundError
-from agenttoodoux.models import Task, TaskStatus
+from agenttoodoux.models import Gate, Task, TaskStatus
 
 
 def validate_ownership(session: Session, agent_id: str, task_id: str) -> Task:
@@ -23,16 +23,70 @@ def validate_ownership(session: Session, agent_id: str, task_id: str) -> Task:
 
 
 def unblock_dependents(session: Session, completed_task_id: str) -> None:
-    """Move blocked tasks to pending if all their dependencies are now met."""
-    blocked_tasks = session.query(Task).filter(Task.status == TaskStatus.BLOCKED).all()
-    for task in blocked_tasks:
+    """Move blocked/gated tasks toward pending when dependencies are met.
+
+    For BLOCKED tasks: transitions to PENDING when all deps are met.
+    For GATED tasks: transitions to PENDING only if all deps are met
+    AND all gates are resolved. If deps are met but gates remain,
+    the task stays GATED.
+    """
+    candidates = (
+        session.query(Task).filter(Task.status.in_([TaskStatus.BLOCKED, TaskStatus.GATED])).all()
+    )
+    for task in candidates:
         deps = task.dependencies or []
         if completed_task_id not in deps:
             continue
-        completed_count = (
-            session.query(Task)
-            .filter(Task.task_id.in_(deps), Task.status == TaskStatus.COMPLETED)
-            .count()
-        )
-        if completed_count == len(deps):
+        if not _all_deps_completed(session, deps):
+            continue
+
+        if task.status == TaskStatus.BLOCKED:
             task.status = TaskStatus.PENDING
+        # For GATED tasks: deps are met, but only ungate if no pending gates
+        elif task.status == TaskStatus.GATED:
+            from agenttoodoux.models import Gate, GateStatus
+
+            pending_gates = (
+                session.query(Gate)
+                .filter(Gate.task_id == task.task_id, Gate.status == GateStatus.PENDING)
+                .count()
+            )
+            if pending_gates == 0:
+                task.status = TaskStatus.PENDING
+
+
+def _all_deps_completed(session: Session, deps: list[str]) -> bool:
+    """Check if all dependency task IDs are in COMPLETED status."""
+    if not deps:
+        return True
+    completed = (
+        session.query(Task)
+        .filter(Task.task_id.in_(deps), Task.status == TaskStatus.COMPLETED)
+        .count()
+    )
+    return completed == len(deps)
+
+
+def snapshot_gate(gate: Gate) -> Gate:
+    """Create a detached copy of a gate for use outside a session."""
+    from sqlalchemy.orm import make_transient
+
+    fields = [
+        "gate_id",
+        "task_id",
+        "gate_type",
+        "status",
+        "approvers",
+        "require_all",
+        "approved_by",
+        "expires_at",
+        "external_type",
+        "external_ref",
+        "external_status",
+        "reason",
+        "created_at",
+        "resolved_at",
+    ]
+    snapshot = Gate(**{f: getattr(gate, f) for f in fields})
+    make_transient(snapshot)
+    return snapshot

@@ -52,7 +52,12 @@ class TaskQueries:
         task_type: str | None = None,
         label: str | None = None,
     ) -> list[Task]:
-        """List tasks in a list, with optional filters."""
+        """List tasks in a list, with optional filters.
+
+        The ``label`` filter is applied in Python after the SQL query
+        (SQLite lacks JSON containment operators). For large datasets
+        on PostgreSQL, consider adding native JSON filtering.
+        """
         with self.db.get_session() as session:
             query = session.query(Task).filter(Task.list_id == list_id)
             if status is not None:
