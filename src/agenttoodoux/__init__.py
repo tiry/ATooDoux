@@ -9,6 +9,10 @@ Usage::
     task = service.create_task(meta, list_id="my-list", title="Do work")
 """
 
+from importlib.metadata import version as _pkg_version
+
+__version__ = _pkg_version("agenttoodoux")
+
 from agenttoodoux.config import Settings
 from agenttoodoux.errors import (
     GateNotFoundError,

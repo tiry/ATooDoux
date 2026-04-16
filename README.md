@@ -69,7 +69,38 @@ toodoux/
 
 ## Installation
 
+### As a pip dependency (from GitHub)
+
 ```bash
+# Latest version
+pip install git+https://github.com/tiry/ATooDoux.git
+
+# Specific version tag
+pip install git+https://github.com/tiry/ATooDoux.git@v0.1.0
+
+# Specific commit
+pip install git+https://github.com/tiry/ATooDoux.git@4c920df
+```
+
+In another project's `pyproject.toml`:
+
+```toml
+dependencies = [
+    "agenttoodoux @ git+https://github.com/tiry/ATooDoux.git",
+]
+```
+
+Or in `requirements.txt`:
+
+```
+agenttoodoux @ git+https://github.com/tiry/ATooDoux.git
+```
+
+### Development install (from clone)
+
+```bash
+git clone https://github.com/tiry/ATooDoux.git
+cd ATooDoux
 python3 -m venv venv
 source venv/bin/activate
 pip install -e ".[dev]"
