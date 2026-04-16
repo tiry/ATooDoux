@@ -24,8 +24,8 @@ class TestTaskStatus:
         assert issubclass(TaskStatus, enum.StrEnum)
 
     def test_all_statuses(self) -> None:
-        """There are exactly 6 statuses."""
-        assert len(TaskStatus) == 6
+        """There are exactly 7 statuses."""
+        assert len(TaskStatus) == 7
 
 
 class TestTaskModel:

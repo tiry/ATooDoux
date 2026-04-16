@@ -610,3 +610,123 @@ class TestNewFields:
         ready = service.list_ready_tasks("l")
         assert ready[0].title == "High"
         assert ready[1].title == "Low"
+
+
+class TestSkipTask:
+    """Tests for skipping tasks."""
+
+    def test_skip_pending_task(self, service, meta) -> None:
+        """A pending task can be skipped with a reason."""
+        task = service.create_task(meta, list_id="l", title="Skip me")
+        skipped = service.skip_task(meta, task.task_id, "Vendor discontinued")
+
+        assert skipped.status == TaskStatus.SKIPPED
+        assert skipped.failure_reason == "Vendor discontinued"
+
+    def test_skip_claimed_task_clears_ownership(self, service, meta) -> None:
+        """Skipping a claimed task clears claimed_by and heartbeat."""
+        task = service.create_task(meta, list_id="l", title="Claimed then skip")
+        service.claim_task(meta, task_id=task.task_id)
+        skipped = service.skip_task(meta, task.task_id, "No longer needed")
+
+        assert skipped.status == TaskStatus.SKIPPED
+        assert skipped.claimed_by is None
+        assert skipped.heartbeat is None
+
+    def test_skip_blocked_task(self, service, meta) -> None:
+        """A blocked task can be skipped."""
+        dep = service.create_task(meta, list_id="l", title="Dep")
+        task = service.create_task(
+            meta,
+            list_id="l",
+            title="Blocked",
+            dependencies=[dep.task_id],
+        )
+        assert task.status == TaskStatus.BLOCKED
+
+        skipped = service.skip_task(meta, task.task_id, "Dep irrelevant")
+        assert skipped.status == TaskStatus.SKIPPED
+
+    def test_skip_gated_task(self, service, meta) -> None:
+        """A gated task can be skipped."""
+        from agenttoodoux.gates import GateService
+
+        gate_svc = GateService(db=service.db)
+        task = service.create_task(meta, list_id="l", title="Gated")
+        gate_svc.add_human_gate(task.task_id, approvers=["qa"])
+
+        skipped = service.skip_task(meta, task.task_id, "Process changed")
+        assert skipped.status == TaskStatus.SKIPPED
+
+    def test_skip_completed_raises(self, service, meta) -> None:
+        """Cannot skip a completed task."""
+        task = service.create_task(meta, list_id="l", title="Done")
+        service.claim_task(meta, task_id=task.task_id)
+        service.complete_task(meta, task.task_id, [])
+
+        with pytest.raises(InvalidStateError, match="already completed"):
+            service.skip_task(meta, task.task_id, "Too late")
+
+    def test_skip_failed_raises(self, service, meta) -> None:
+        """Cannot skip a failed task."""
+        task = service.create_task(meta, list_id="l", title="Failed")
+        service.claim_task(meta, task_id=task.task_id)
+        service.fail_task(meta, task.task_id, "Crashed")
+
+        with pytest.raises(InvalidStateError, match="already failed"):
+            service.skip_task(meta, task.task_id, "Too late")
+
+    def test_skip_already_skipped_raises(self, service, meta) -> None:
+        """Cannot skip a task that's already skipped."""
+        task = service.create_task(meta, list_id="l", title="Skip twice")
+        service.skip_task(meta, task.task_id, "First skip")
+
+        with pytest.raises(InvalidStateError, match="already skipped"):
+            service.skip_task(meta, task.task_id, "Second skip")
+
+    def test_skip_nonexistent_raises(self, service, meta) -> None:
+        """Skipping a nonexistent task raises TaskNotFoundError."""
+        from agenttoodoux.errors import TaskNotFoundError
+
+        with pytest.raises(TaskNotFoundError):
+            service.skip_task(meta, "nonexistent", "Gone")
+
+    def test_skip_unblocks_dependents(self, service, meta) -> None:
+        """Skipping a dep unblocks downstream tasks."""
+        dep = service.create_task(meta, list_id="l", title="Dep to skip")
+        child = service.create_task(
+            meta,
+            list_id="l",
+            title="Depends on dep",
+            dependencies=[dep.task_id],
+        )
+        assert child.status == TaskStatus.BLOCKED
+
+        service.skip_task(meta, dep.task_id, "Not applicable")
+
+        refreshed = service.get_task(child.task_id)
+        assert refreshed.status == TaskStatus.PENDING
+
+    def test_skip_satisfies_partial_deps(self, service, meta) -> None:
+        """A task with 2 deps unblocks when one is completed and one skipped."""
+        dep1 = service.create_task(meta, list_id="l", title="Dep 1")
+        dep2 = service.create_task(meta, list_id="l", title="Dep 2")
+        child = service.create_task(
+            meta,
+            list_id="l",
+            title="Needs both",
+            dependencies=[dep1.task_id, dep2.task_id],
+        )
+
+        # Complete dep1
+        service.claim_task(meta, task_id=dep1.task_id)
+        service.complete_task(meta, dep1.task_id, [])
+
+        # Still blocked (dep2 not resolved)
+        assert service.get_task(child.task_id).status == TaskStatus.BLOCKED
+
+        # Skip dep2
+        service.skip_task(meta, dep2.task_id, "Not needed")
+
+        # Now unblocked
+        assert service.get_task(child.task_id).status == TaskStatus.PENDING

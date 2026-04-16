@@ -153,6 +153,31 @@ print(f"Status: {failed.status.value}")           # failed
 print(f"Reason: {failed.failure_reason}")          # Connection timeout after 30s
 ```
 
+## Skip a Task
+
+Skip tasks that cannot be completed for external reasons. Skipping satisfies dependencies -- downstream tasks unblock as if the skipped task was completed. Can be called from any non-terminal state (pending, blocked, claimed, gated).
+
+```python
+meta = ExecutionMetadata(agent_id="orchestrator")
+
+# Create a pipeline
+dep = service.create_task(meta, list_id="pipeline", title="Vendor API call")
+next_step = service.create_task(
+    meta, list_id="pipeline", title="Process results",
+    dependencies=[dep.task_id],
+)
+print(f"next_step: {next_step.status.value}")  # blocked
+
+# Vendor API is down -- skip the dependency
+skipped = service.skip_task(meta, dep.task_id, "Vendor API discontinued")
+print(f"Status: {skipped.status.value}")       # skipped
+print(f"Reason: {skipped.failure_reason}")     # Vendor API discontinued
+
+# Downstream task is now unblocked
+refreshed = service.get_task(next_step.task_id)
+print(f"next_step: {refreshed.status.value}")  # pending
+```
+
 ## Task Dependencies
 
 Tasks can declare dependencies on other tasks. A task with unmet dependencies starts in `blocked` status and automatically moves to `pending` when all dependencies complete.

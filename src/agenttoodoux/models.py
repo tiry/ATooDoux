@@ -21,6 +21,7 @@ class TaskStatus(enum.StrEnum):
     FAILED = "failed"
     BLOCKED = "blocked"
     GATED = "gated"
+    SKIPPED = "skipped"
 
 
 class GateType(enum.StrEnum):

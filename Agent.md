@@ -61,22 +61,22 @@ __init__.py        Public API re-exports + create_service() factory
 |---|---|---|---|
 | `config.py` | 19 | Env-based settings (`ATD_` prefix) | pydantic-settings |
 | `metadata.py` | 19 | `ExecutionMetadata` model | pydantic |
-| `models.py` | 154 | `Task` + `Gate` ORM, `TaskStatus`, `GateType`, `GateStatus` enums, `to_dict`/`from_dict` | sqlalchemy |
+| `models.py` | 155 | `Task` + `Gate` ORM, `TaskStatus`, `GateType`, `GateStatus` enums, `to_dict`/`from_dict` | sqlalchemy |
 | `errors.py` | 21 | Exception hierarchy | - |
-| `helpers.py` | 38 | `validate_ownership`, `unblock_dependents` | models, errors |
+| `helpers.py` | 95 | `validate_ownership`, `unblock_dependents`, `snapshot_gate` | models, errors |
 | `db.py` | 80 | `DBManager` (engine, sessions) | sqlalchemy, models |
 | `storage/base.py` | 79 | `StorageProvider` ABC | abc |
 | `storage/__init__.py` | 8 | `StorageProvider` re-export | storage/base |
 | `storage/local.py` | 88 | Local filesystem provider | storage/base |
 | `manifest.py` | 106 | `Manifest`, `ArtifactEntry`, checksums | pydantic, storage |
-| `queries.py` | 140 | Read-only queries + `list_ready_tasks` + filters | db, models, manifest |
-| `claiming.py` | 108 | Priority-aware atomic claim operations | models, queries, errors |
-| `service.py` | 154 | `TaskService` (full lifecycle) | queries, claiming, helpers, manifest |
-| `gates.py` | 200 | `GateService` (human/timer/external gates) | db, models, errors |
+| `queries.py` | 148 | Read-only queries + `list_ready_tasks` + filters | db, models, manifest |
+| `claiming.py` | 111 | Priority-aware atomic claim operations | models, queries, errors |
+| `service.py` | 177 | `TaskService` (full lifecycle incl. skip) | queries, claiming, helpers, manifest |
+| `gates.py` | 190 | `GateService` (human/timer/external gates) | db, models, errors |
 | `serialization.py` | 110 | JSON/YAML task export/import (machine format) | models, pyyaml |
 | `loader.py` | 191 | YAML todolist loader + template engine (variable substitution) | service, gates, pyyaml |
-| `tool_schemas.py` | 102 | Pydantic input schemas for all tools | pydantic |
-| `tools.py` | 160 | `TOOL_DEFINITIONS` registry + `SYSTEM_PROMPT` | tool_schemas |
+| `tool_schemas.py` | 109 | Pydantic input schemas for all tools | pydantic |
+| `tools.py` | 174 | `TOOL_DEFINITIONS` registry + `SYSTEM_PROMPT` | tool_schemas |
 | `reaper.py` | 106 | `HeartbeatReaper` | db, models |
 | `__init__.py` | 84 | Public API + `create_service()` | all modules |
 

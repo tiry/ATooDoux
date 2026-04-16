@@ -100,3 +100,10 @@ class SkipGateInput(BaseModel):
 
     gate_id: str = Field(description="UUID of the gate to skip")
     reason: str = Field(description="Why the gate is being skipped")
+
+
+class SkipTaskInput(BaseModel):
+    """Input schema for skipping a task."""
+
+    task_id: str = Field(description="UUID of the task to skip")
+    reason: str = Field(description="Why the task is being skipped")

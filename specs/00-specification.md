@@ -29,7 +29,7 @@ Implemented via SQLAlchemy 2.0 ORM to ensure dialect compatibility:
 | `task_id` | String (UUID) | No (PK) | Unique identifier, auto-generated. |
 | `list_id` | String (UUID) | No | Grouping identifier for task sets. |
 | `parent_id` | String (UUID) | Yes | Supports recursive subtasking. |
-| `status` | Enum | No | `pending`, `claimed`, `completed`, `failed`, `blocked`, `gated`. Default: `pending`. |
+| `status` | Enum | No | `pending`, `claimed`, `completed`, `failed`, `blocked`, `gated`, `skipped`. Default: `pending`. |
 | `title` | Text | No | Brief description of the work. |
 | `task_type` | String (50) | Yes | Category: `bug`, `feature`, `task`, `epic`, `chore` (free string). |
 | `priority` | Integer | Yes | 0=critical, 1=high, 2=medium, 3=low, 4=backlog. `None`=unprioritized. |
@@ -79,6 +79,7 @@ class ExecutionMetadata(BaseModel):
 * **`heartbeat`**: Updates the heartbeat timestamp for a claimed task. Validates agent ownership.
 * **`complete_task`**: Validates output existence, computes checksums, writes the manifest, updates status to `completed`, and unblocks dependent tasks.
 * **`fail_task`**: Marks a claimed task as `failed` with a recorded reason.
+* **`skip_task`**: Skips a task for external reasons. Can be called from any non-terminal state (pending, blocked, claimed, gated). Skipping satisfies dependencies -- downstream tasks unblock. Clears ownership if the task was claimed.
 * **`get_task`**: Retrieves a single task by ID.
 * **`get_task_artifacts`**: Returns resolved paths for a completed task's output files.
 * **`list_tasks`**: Lists tasks in a given list, optionally filtered by status, task_type, or label.

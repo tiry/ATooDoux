@@ -8,7 +8,7 @@ import uuid
 from datetime import UTC, datetime
 
 from agenttoodoux.claiming import claim_task
-from agenttoodoux.errors import OwnershipError, TaskNotFoundError
+from agenttoodoux.errors import InvalidStateError, OwnershipError, TaskNotFoundError
 from agenttoodoux.helpers import unblock_dependents, validate_ownership
 from agenttoodoux.manifest import (
     ArtifactEntry,
@@ -138,6 +138,31 @@ class TaskService(TaskQueries):
             task = validate_ownership(session, meta.agent_id, task_id)
             task.status = TaskStatus.FAILED
             task.failure_reason = reason
+            return _snapshot_task(task)
+
+    def skip_task(
+        self,
+        meta: ExecutionMetadata,
+        task_id: str,
+        reason: str,
+    ) -> Task:
+        """Skip a task that cannot be completed for external reasons.
+
+        Can be called from PENDING, BLOCKED, CLAIMED, or GATED states.
+        Skipping satisfies dependencies -- downstream tasks are unblocked.
+        """
+        terminal = {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.SKIPPED}
+        with self.db.get_session() as session:
+            task = session.get(Task, task_id)
+            if task is None:
+                raise TaskNotFoundError(f"Task not found: {task_id}")
+            if task.status in terminal:
+                raise InvalidStateError(f"Task {task_id} is already {task.status.value}")
+            task.status = TaskStatus.SKIPPED
+            task.failure_reason = reason
+            task.claimed_by = None
+            task.heartbeat = None
+            unblock_dependents(session, task_id)
             return _snapshot_task(task)
 
     def _verify_artifacts(self, task: Task, artifacts: list[ArtifactEntry]) -> dict[str, str]:

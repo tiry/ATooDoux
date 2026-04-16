@@ -107,7 +107,10 @@ class TaskQueries:
                     continue
                 met = (
                     session.query(Task)
-                    .filter(Task.task_id.in_(deps), Task.status == TaskStatus.COMPLETED)
+                    .filter(
+                        Task.task_id.in_(deps),
+                        Task.status.in_([TaskStatus.COMPLETED, TaskStatus.SKIPPED]),
+                    )
                     .count()
                 )
                 if met == len(deps):

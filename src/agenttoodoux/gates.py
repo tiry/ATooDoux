@@ -144,6 +144,9 @@ class GateService:
             task = session.get(Task, task_id)
             if task is None:
                 raise TaskNotFoundError(f"Task not found: {task_id}")
+            terminal = {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.SKIPPED}
+            if task.status in terminal:
+                raise InvalidStateError(f"Cannot gate task {task_id} (status: {task.status.value})")
             task.status = TaskStatus.GATED
             gate = Gate(task_id=task_id, gate_type=gate_type, **kwargs)
             session.add(gate)
@@ -172,9 +175,9 @@ class GateService:
             return False
         deps = task.dependencies or []
         if deps:
-            from agenttoodoux.helpers import _all_deps_completed
+            from agenttoodoux.helpers import _all_deps_resolved
 
-            if not _all_deps_completed(session, deps):
+            if not _all_deps_resolved(session, deps):
                 task.status = TaskStatus.BLOCKED
                 return False
         task.status = TaskStatus.PENDING

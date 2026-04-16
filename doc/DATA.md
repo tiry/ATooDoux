@@ -56,6 +56,7 @@ Enum (`StrEnum`) representing the lifecycle states of a task.
 | `failed` | Work failed with a recorded reason |
 | `blocked` | Waiting for dependencies to complete |
 | `gated` | Waiting for gate conditions (human approval, timer, external event) |
+| `skipped` | Skipped for external reasons; satisfies dependencies for downstream tasks |
 
 ### State Transitions
 
@@ -63,7 +64,7 @@ Enum (`StrEnum`) representing the lifecycle states of a task.
                     +-----------+
                     |  blocked  |
                     +-----+-----+
-                          | (all deps completed)
+                          | (all deps resolved)
                           v
   (created) -----> +-----------+      +------------+
                    |  pending  +----->|  claimed   |
@@ -79,15 +80,18 @@ Enum (`StrEnum`) representing the lifecycle states of a task.
                      ^
                      | (add_gate)
                      |  resolves when all gates approved/skipped
+
+  Any non-terminal state ---------> skipped  (via skip_task)
 ```
 
 - `pending -> claimed`: Via `claim_task()` (atomic SQL update)
 - `claimed -> completed`: Via `complete_task()` (validates artifacts, writes manifest)
 - `claimed -> failed`: Via `fail_task()` (records reason)
 - `claimed -> pending`: Via `HeartbeatReaper` (heartbeat TTL exceeded)
-- `blocked -> pending`: Automatic when all dependency tasks reach `completed`
+- `blocked -> pending`: Automatic when all dependency tasks are resolved (completed or skipped)
 - `* -> gated`: Via `GateService.add_*_gate()` (sets task to GATED)
 - `gated -> pending`: Automatic when all gates on the task are approved or skipped
+- `pending/blocked/claimed/gated -> skipped`: Via `skip_task()` (satisfies deps, clears ownership)
 
 Source: `src/agenttoodoux/models.py`
 
@@ -308,6 +312,6 @@ The `tools.py` module provides 12 structured tool definitions for MCP hosts or f
 
 `SYSTEM_PROMPT` provides the planning prompt to inject into an agent's system message.
 
-Tools: `create_task`, `claim_task`, `complete_task`, `fail_task`, `heartbeat`, `list_tasks`, `list_ready_tasks`, `get_task`, `list_subtasks`, `add_gate`, `approve_gate`, `skip_gate`.
+Tools: `create_task`, `claim_task`, `complete_task`, `fail_task`, `skip_task`, `heartbeat`, `list_tasks`, `list_ready_tasks`, `get_task`, `list_subtasks`, `add_gate`, `approve_gate`, `skip_gate`.
 
 Source: `src/agenttoodoux/tools.py`, `src/agenttoodoux/tool_schemas.py`

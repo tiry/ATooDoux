@@ -20,6 +20,7 @@ from agenttoodoux.tool_schemas import (
     ListSubtasksInput,
     ListTasksInput,
     SkipGateInput,
+    SkipTaskInput,
 )
 
 
@@ -138,6 +139,17 @@ TOOL_DEFINITIONS: list[ToolDef] = [
         service="gate",
         method="skip_gate",
     ),
+    ToolDef(
+        name="skip_task",
+        description=(
+            "Skip a task that cannot be completed for external reasons. "
+            "Can skip from pending, blocked, claimed, or gated states. "
+            "Skipping satisfies dependencies -- downstream tasks unblock."
+        ),
+        input_schema=SkipTaskInput,
+        service="task",
+        method="skip_task",
+    ),
 ]
 
 SYSTEM_PROMPT = """You have access to AgentTooDoux, a structured task management system.
@@ -149,12 +161,14 @@ Use it to:
 - Use parent_id for hierarchical organization (epics -> features -> tasks)
 - Claim tasks before working on them, send heartbeats during long work
 - Complete tasks with artifacts for full traceability
+- Skip tasks that cannot be done (skipping unblocks dependents)
 - Use list_ready_tasks to see what's available before claiming
 - Add gates when tasks need human approval or external coordination
 
 Task management rules:
 - Only have one task claimed (in_progress) at a time
-- Complete or fail tasks promptly; stale claims get reaped
+- Complete, fail, or skip tasks promptly; stale claims get reaped
+- Use skip_task when external factors prevent completion (vendor down, etc.)
 - Update the task list when new work is discovered (use discovered_from)
 - Use labels for cross-cutting concerns (security, performance, etc.)
 """

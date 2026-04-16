@@ -96,13 +96,16 @@ def _claim_next(
 
 
 def _dependencies_met(session: Session, task: Task) -> bool:
-    """Check if all dependencies of a task are completed."""
+    """Check if all dependencies of a task are resolved (completed or skipped)."""
     deps = task.dependencies or []
     if not deps:
         return True
-    completed_count = (
+    resolved_count = (
         session.query(Task)
-        .filter(Task.task_id.in_(deps), Task.status == TaskStatus.COMPLETED)
+        .filter(
+            Task.task_id.in_(deps),
+            Task.status.in_([TaskStatus.COMPLETED, TaskStatus.SKIPPED]),
+        )
         .count()
     )
-    return completed_count == len(deps)
+    return resolved_count == len(deps)

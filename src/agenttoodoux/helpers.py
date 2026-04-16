@@ -37,7 +37,7 @@ def unblock_dependents(session: Session, completed_task_id: str) -> None:
         deps = task.dependencies or []
         if completed_task_id not in deps:
             continue
-        if not _all_deps_completed(session, deps):
+        if not _all_deps_resolved(session, deps):
             continue
 
         if task.status == TaskStatus.BLOCKED:
@@ -55,16 +55,19 @@ def unblock_dependents(session: Session, completed_task_id: str) -> None:
                 task.status = TaskStatus.PENDING
 
 
-def _all_deps_completed(session: Session, deps: list[str]) -> bool:
-    """Check if all dependency task IDs are in COMPLETED status."""
+def _all_deps_resolved(session: Session, deps: list[str]) -> bool:
+    """Check if all dependency task IDs are resolved (COMPLETED or SKIPPED)."""
     if not deps:
         return True
-    completed = (
+    resolved = (
         session.query(Task)
-        .filter(Task.task_id.in_(deps), Task.status == TaskStatus.COMPLETED)
+        .filter(
+            Task.task_id.in_(deps),
+            Task.status.in_([TaskStatus.COMPLETED, TaskStatus.SKIPPED]),
+        )
         .count()
     )
-    return completed == len(deps)
+    return resolved == len(deps)
 
 
 def snapshot_gate(gate: Gate) -> Gate:
